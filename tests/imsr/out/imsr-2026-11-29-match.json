@@ -1,19 +1,19 @@
 {
-  "matched_at": "2026-11-27T23:19:42.375315+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-11-27-extracted.json",
-  "imsr_date": "2026-11-27",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-11-27.json",
-  "layer_records": 244,
+  "matched_at": "2026-11-29T22:05:36.773940+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-11-29-extracted.json",
+  "imsr_date": "2026-11-29",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-11-29.json",
+  "layer_records": 220,
   "extractor_unverified": true,
   "summary": {
-    "imsr_incidents": 3,
+    "imsr_incidents": 2,
     "match_rate_pct": 100.0,
-    "exact": 3,
+    "exact": 2,
     "strong": 0,
     "weak": 0,
     "ambiguous": 0,
     "no_match": 0,
-    "layer_only_count": 241
+    "layer_only_count": 218
   },
   "failure_reasons": {},
   "results": [
@@ -39,7 +39,7 @@
         "ufi": "2026-ALALF-000537",
         "name": "Dugger",
         "state": "AL",
-        "acres": 500,
+        "acres": 564,
         "lat": 33.8738394166107,
         "lng": -85.5639215476948
       },
@@ -70,34 +70,6 @@
         "acres": 1507,
         "lat": 38.313624561401255,
         "lng": -79.79137010756708
-      },
-      "other_candidates": []
-    },
-    {
-      "imsr_id": "VA-VAF/White Oak Flat",
-      "imsr_name": "White Oak Flat",
-      "imsr_unit": "VAVAF",
-      "imsr_state": "VA",
-      "imsr_year": "2026",
-      "final": "EXACT",
-      "reason": "best single candidate",
-      "score": 1.0,
-      "signals": {
-        "name_exact": true,
-        "name_jaccard": 1.0,
-        "name_fuzzy": true,
-        "unit_match": true,
-        "state_match": true,
-        "state_conflict": false,
-        "year_ok": true
-      },
-      "matched_layer": {
-        "ufi": "2026-VAVAF-260136",
-        "name": "White Oak Flat",
-        "state": "VA",
-        "acres": 2237,
-        "lat": 37.84220746338614,
-        "lng": -79.86212009921947
       },
       "other_candidates": []
     }

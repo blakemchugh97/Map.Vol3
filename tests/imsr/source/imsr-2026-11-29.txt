@@ -1,6 +1,6 @@
 ===== PAGE 1 =====
 Incident Management Situation Report 
-Friday November 27, 2026 – 0730 MDT 
+Sunday November 29, 2026 – 0730 MDT 
 National Preparedness Level 1 
  
  
@@ -15,47 +15,41 @@ IMSR Map
 Active Incident Resource Summary 
 GACC PL Incidents Cumulative Acres Crews Engines Helicopters Total Personnel Change in Personnel 
 AICC 1 0 0 0 0 0 0 0 
-NWCC 1 2 38,454 0 0 0 3 0 
+NWCC 1 1 25,566 0 0 0 2 0 
 ONCC 1 0 0 0 0 0 0 0 
 OSCC 1 0 0 0 0 0 0 0 
 NRCC 1 0 0 0 0 0 0 0 
 GBCC 1 0 0 0 0 0 0 0 
 SWCC 1 0 0 0 0 0 0 0 
-RMCC 2 0 0 0 0 0 0 -1 
-EACC 1 1 1 0 8 0 27 0 
-SACC 2 15 10,460 10 37 3 343 -39 
-Total --- 18 48,915 10 45 3 373 -40 
+RMCC 2 0 0 0 0 0 0 0 
+EACC 1 0 0 0 0 0 0 0 
+SACC 2 10 8,199 9 22 3 273 -99 
+Total --- 11 33,765 9 22 3 275 -99 
  
 Fire Activity and Teams Assigned Totals 
-Initial attack activity:  Light (6 fires) 
+Initial attack activity:  Light (14 fires) 
 New large incidents: 0 
 Large fires contained: 0 
-Uncontained large fires:  3 
+Uncontained large fires:  2 
 CIMTs committed: 0 
 NIMOs committed: 0 
 ===== PAGE 2 =====
 Southern Area (PL 2)   
 Fire Activity and Teams Assigned Totals 
-New fires: 4 
+New fires: 7 
 New large incidents: 0 
-Uncontained large fires: 3 
+Uncontained large fires: 2 
  
 Dugger, National Forests in Alabama, USFS. Five miles southeast of Piedmont, AL. Timber. Minimal fire 
-behavior with smoldering and creeping. Residences threatened. Trail closures in effect. Precipitation occurred 
-over the fire area yesterday. 
+behavior with creeping and smoldering. Residences threatened. Trail closures in effect. Reduction in acreage 
+due to more accurate mapping. 
  
 Little Ridge, George Washington & Jefferson NF, USFS. Twelve miles southwest of Monterey, VA. Hardwood 
-litter and brush. Minimal fire behavior with smoldering. Structures threatened. Precipitation occurred over the 
-fire area yesterday. 
- 
-White Oak Flat, George Washington & Jefferson NF, USFS. Two miles northwest of Clifton Forge, VA. 
-Hardwood litter, brush and dormant brush. Minimal fire behavior with smoldering. Precipitation occurred over 
-the fire area yesterday. Last report unless significant activity occurs. 
+litter and brush. Minimal fire behavior with smoldering. 
  
 Incident Name  Unit  Total Acres  Chge in Acres  %  Ctn  Est  Total PPL  Chge in PPL  Crw  Eng  Heli  Strc Lost  $$ CTD  Origin Own  
-Dugger AL-ALF 500 100 20 Ctn 12/4 23 12 0 3 0 0 70K FS 
-Little Ridge VA-VAF 1,507 0 47 Ctn 12/6 92 0 2 4 0 0 341K FS 
-White Oak Flat VA-VAF 2,237 0 95 Ctn 11/28 46 0 0 5 2 0 725K FS 
+Dugger AL-ALF 564 -36 50 Ctn 12/4 46 3 1 3 1 0 110K FS 
+Little Ridge VA-VAF 1,507 0 78 Ctn 12/6 85 -21 3 4 0 0 493K FS 
  
 ===== PAGE 3 =====
 Fires and Acres Yesterday (by Protection): 
@@ -64,10 +58,10 @@ Alaska FIRES 0 0 0 0 0 0 0
 Alaska ACRES 0 0 0 0 0 0 0 
 Northwest FIRES 0 0 0 0 0 0 0 
 Northwest ACRES 0 0 0 0 0 0 0 
-Northern California FIRES 0 0 0 0 0 0 0 
-Northern California ACRES 0 0 0 0 0 0 0 
-Southern California FIRES 0 0 0 0 2 0 2 
-Southern California ACRES 0 0 0 0 0 0 0 
+Northern California FIRES 0 0 0 0 1 0 1 
+Northern California ACRES 0 0 0 0 6 0 6 
+Southern California FIRES 0 0 0 0 5 1 6 
+Southern California ACRES 0 0 0 0 1 0 1 
 Northern Rockies FIRES 0 0 0 0 0 0 0 
 Northern Rockies ACRES 0 0 0 0 0 0 0 
 Great Basin FIRES 0 0 0 0 0 0 0 
@@ -78,10 +72,10 @@ Rocky Mountain FIRES 0 0 0 0 0 0 0
 Rocky Mountain ACRES 0 0 0 0 0 0 0 
 Eastern Area FIRES 0 0 0 0 0 0 0 
 Eastern Area ACRES 0 0 0 0 0 0 0 
-Southern Area FIRES 0 0 0 0 4 0 4 
-Southern Area ACRES 0 0 0 0 19 100 119 
-TOTAL FIRES:  0 0 0 0 6 0 6 
-TOTAL ACRES:  0 0 0 0 19 100 119 
+Southern Area FIRES 0 0 0 0 7 0 7 
+Southern Area ACRES 0 0 0 0 57 0 57 
+TOTAL FIRES:  0 0 0 0 13 1 14 
+TOTAL ACRES:  0 0 0 0 64 0 64 
  
 ===== PAGE 4 =====
 Fires and Acres Year-to-Date (by Protection): 
@@ -90,10 +84,10 @@ Alaska FIRES 0 149 0 0 231 41 421
 Alaska ACRES 0 36,761 0 0 52,184 12 88,957 
 Northwest FIRES 284 316 27 53 1,953 900 3,533 
 Northwest ACRES 310,556 1,978,263 34,141 19,039 566,316 519,585 3,427,899 
-Northern California FIRES 62 18 2 34 2,539 435 3,090 
-Northern California ACRES 7,736 70,418 5 53 20,229 8,379 106,820 
-Southern California FIRES 10 79 5 46 3,605 399 4,144 
-Southern California ACRES 2 9,646 4 25,604 147,157 54,361 236,774 
+Northern California FIRES 62 18 2 34 2,543 436 3,095 
+Northern California ACRES 7,736 70,418 5 53 20,240 8,380 106,832 
+Southern California FIRES 10 86 5 46 3,613 400 4,160 
+Southern California ACRES 2 9,350 4 25,604 147,158 54,361 236,479 
 Northern Rockies FIRES 311 113 7 4 1,541 598 2,574 
 Northern Rockies ACRES 20,834 9,462 520 6 66,395 115,469 212,685 
 Great Basin FIRES 46 1,181 3 44 1,063 541 2,878 
@@ -102,16 +96,16 @@ Southwest FIRES 695 220 5 30 819 1,040 2,809
 Southwest ACRES 3,644 6,415 7,131 806 81,032 113,647 212,675 
 Rocky Mountain FIRES 192 509 17 35 2,113 459 3,325 
 Rocky Mountain ACRES 1,682 35,904 3,964 1,411 1,330,765 211,489 1,585,214 
-Eastern Area FIRES 223 0 27 17 9,233 407 9,907 
-Eastern Area ACRES 1,086 0 344 17 86,663 87,218 175,327 
-Southern Area FIRES 1,190 2 111 142 35,763 862 38,070 
-Southern Area ACRES 87,959 72 52,776 44,952 1,262,878 77,706 1,526,342 
-TOTAL FIRES:  3,013 2,587 204 405 58,860 5,682 70,751 
-TOTAL ACRES:  436,670 3,406,881 98,887 92,671 3,888,712 1,581,271 9,505,092 
+Eastern Area FIRES 223 0 27 17 9,250 407 9,924 
+Eastern Area ACRES 1,086 0 344 17 86,669 87,218 175,333 
+Southern Area FIRES 1,190 2 111 142 35,785 862 38,092 
+Southern Area ACRES 87,959 72 52,776 44,952 1,263,167 77,770 1,526,695 
+TOTAL FIRES:  3,013 2,594 204 405 58,911 5,684 70,811 
+TOTAL ACRES:  436,670 3,406,585 98,887 92,671 3,889,018 1,581,336 9,505,167 
  
 Ten Year Average Quantity % of Ten Year Average 
-Fires (2016 – 2025 as of today) 54,821 129% 
-Acres (2016 – 2025 as of today) 6,606,649 144% 
+Fires (2016 – 2025 as of today) 55,054 129% 
+Acres (2016 – 2025 as of today) 6,652,179 143% 
  
  
 Cumulative acres shown in the Active Incident Resource Summary Table may not be reflected in the 

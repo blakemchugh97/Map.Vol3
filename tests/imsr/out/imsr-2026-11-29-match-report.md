@@ -1,14 +1,14 @@
-# IMSR ↔ incident-layer match — 2026-11-27
+# IMSR ↔ incident-layer match — 2026-11-29
 
-- IMSR source: `tests/imsr/out/imsr-2026-11-27-extracted.json`
-- Layer source: `tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-11-27.json` (244 records)
+- IMSR source: `tests/imsr/out/imsr-2026-11-29-extracted.json`
+- Layer source: `tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-11-29.json` (220 records)
 - **Extracted IMSR rows are UNVERIFIED; this measures record MATCHING, not parser or value correctness.**
 
 ## Match summary
-- IMSR incidents compared: **3**
+- IMSR incidents compared: **2**
 - Match rate (exact+strong+weak): **100.0%**
-- EXACT **3** · STRONG **0** · WEAK **0** · AMBIGUOUS **0** · NO_MATCH **0**
-- Layer records with no IMSR match: **241** (expected — IMSR lists only large incidents)
+- EXACT **2** · STRONG **0** · WEAK **0** · AMBIGUOUS **0** · NO_MATCH **0**
+- Layer records with no IMSR match: **218** (expected — IMSR lists only large incidents)
 
 ## Per-incident result
 
@@ -16,7 +16,6 @@
 |---|---|---|---|---|
 | AL-ALF/Dugger | **EXACT** | 2026-ALALF-000537 | 1.0 | name=EX,unit=Y,st=Y,yr=Y |
 | VA-VAF/Little Ridge | **EXACT** | 2026-VAVAF-260139 | 1.0 | name=EX,unit=Y,st=Y,yr=Y |
-| VA-VAF/White Oak Flat | **EXACT** | 2026-VAVAF-260136 | 1.0 | name=EX,unit=Y,st=Y,yr=Y |
 
 ## Largest layer incidents with NO IMSR match (sample)
 - 2026-ORFWF-260286 — Wrights Spring (OR, 55134 ac)
