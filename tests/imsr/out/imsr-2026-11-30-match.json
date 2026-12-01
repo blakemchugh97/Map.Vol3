@@ -1,9 +1,9 @@
 {
-  "matched_at": "2026-11-28T22:05:04.209490+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-11-28-extracted.json",
-  "imsr_date": "2026-11-28",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-11-28.json",
-  "layer_records": 208,
+  "matched_at": "2026-12-01T05:38:10.016078+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-11-30-extracted.json",
+  "imsr_date": "2026-11-30",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-11-30.json",
+  "layer_records": 310,
   "extractor_unverified": true,
   "summary": {
     "imsr_incidents": 2,
@@ -13,38 +13,10 @@
     "weak": 0,
     "ambiguous": 0,
     "no_match": 0,
-    "layer_only_count": 206
+    "layer_only_count": 308
   },
   "failure_reasons": {},
   "results": [
-    {
-      "imsr_id": "AL-ALF/Dugger",
-      "imsr_name": "Dugger",
-      "imsr_unit": "ALALF",
-      "imsr_state": "AL",
-      "imsr_year": "2026",
-      "final": "EXACT",
-      "reason": "best single candidate",
-      "score": 1.0,
-      "signals": {
-        "name_exact": true,
-        "name_jaccard": 1.0,
-        "name_fuzzy": true,
-        "unit_match": true,
-        "state_match": true,
-        "state_conflict": false,
-        "year_ok": true
-      },
-      "matched_layer": {
-        "ufi": "2026-ALALF-000537",
-        "name": "Dugger",
-        "state": "AL",
-        "acres": 600,
-        "lat": 33.8738394166107,
-        "lng": -85.5639215476948
-      },
-      "other_candidates": []
-    },
     {
       "imsr_id": "VA-VAF/Little Ridge",
       "imsr_name": "Little Ridge",
@@ -70,6 +42,34 @@
         "acres": 1507,
         "lat": 38.313624561401255,
         "lng": -79.79137010756708
+      },
+      "other_candidates": []
+    },
+    {
+      "imsr_id": "AL-ALF/Dugger",
+      "imsr_name": "Dugger",
+      "imsr_unit": "ALALF",
+      "imsr_state": "AL",
+      "imsr_year": "2026",
+      "final": "EXACT",
+      "reason": "best single candidate",
+      "score": 1.0,
+      "signals": {
+        "name_exact": true,
+        "name_jaccard": 1.0,
+        "name_fuzzy": true,
+        "unit_match": true,
+        "state_match": true,
+        "state_conflict": false,
+        "year_ok": true
+      },
+      "matched_layer": {
+        "ufi": "2026-ALALF-000537",
+        "name": "Dugger",
+        "state": "AL",
+        "acres": 567,
+        "lat": 33.87707341714943,
+        "lng": -85.56770754895612
       },
       "other_candidates": []
     }
@@ -127,7 +127,7 @@
       "ufi": "2026-UTUOA-100254",
       "name": "Slough Canyon",
       "state": "UT",
-      "acres": 4774
+      "acres": 4742.05
     },
     {
       "ufi": "2026-WAOWF-260699",

@@ -1,7 +1,7 @@
 {
   "meta": {
-    "source_date": "2026-11-28",
-    "generated_at": "2026-11-28T22:05:04.228859+00:00",
+    "source_date": "2026-11-30",
+    "generated_at": "2026-12-01T05:38:10.039458+00:00",
     "generator": "tools/imsr_build_live.py",
     "review_only": true,
     "note": "CURATED current-day IMSR data for the live app. EXACT-tier incidents only; weak/ambiguous/unmatched excluded. UNVERIFIED review data \u2014 not core app truth.",
@@ -18,21 +18,9 @@
     "national_preparedness_level": null
   },
   "exact_incidents": {
-    "2026-ALALF-000537": {
-      "tier": "EXACT",
-      "report_date": "2026-11-28",
-      "imsr_id": "AL-ALF/Dugger",
-      "imsr_name": "Dugger",
-      "layer_name": "Dugger",
-      "state": "AL",
-      "crews": 1,
-      "engines": 3,
-      "helicopters": 0,
-      "total_personnel": 43
-    },
     "2026-VAVAF-260139": {
       "tier": "EXACT",
-      "report_date": "2026-11-28",
+      "report_date": "2026-11-30",
       "imsr_id": "VA-VAF/Little Ridge",
       "imsr_name": "Little Ridge",
       "layer_name": "Little Ridge",
@@ -40,7 +28,19 @@
       "crews": 3,
       "engines": 4,
       "helicopters": 0,
-      "total_personnel": 106
+      "total_personnel": 85
+    },
+    "2026-ALALF-000537": {
+      "tier": "EXACT",
+      "report_date": "2026-11-30",
+      "imsr_id": "AL-ALF/Dugger",
+      "imsr_name": "Dugger",
+      "layer_name": "Dugger",
+      "state": "AL",
+      "crews": 1,
+      "engines": 3,
+      "helicopters": 1,
+      "total_personnel": 46
     }
   }
 }
