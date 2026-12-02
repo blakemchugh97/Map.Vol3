@@ -1,10 +1,10 @@
 {
   "meta": {
     "source_type": "IMSR_PDF",
-    "source_date": "2026-11-29",
-    "report_label": "IMSR \u2014 2026-11-29 (auto-extracted, UNVERIFIED)",
+    "source_date": "2026-12-01",
+    "report_label": "IMSR \u2014 2026-12-01 (auto-extracted, UNVERIFIED)",
     "parser_version": "imsr_extract.py 0.2.0",
-    "ingested_at": "2026-11-29T22:05:36.586557+00:00",
+    "ingested_at": "2026-12-02T13:00:37.206509+00:00",
     "is_fixture": false,
     "notes": "Auto-extracted from the PDF text layer. UNVERIFIED machine output - a populated field is NOT a verified field. Diff against a hand-verified fixture before trusting anything.",
     "verification": {
@@ -18,8 +18,8 @@
     {
       "gacc": "SACC",
       "gacc_name": "Southern",
-      "preparedness_level": 2,
-      "date": "2026-11-29"
+      "preparedness_level": 1,
+      "date": "2026-12-01"
     }
   ],
   "national_resource_totals_daily": {},
@@ -29,14 +29,14 @@
       "incident_name": "Dugger",
       "gacc": "SACC",
       "state": "AL",
-      "date": "2026-11-29",
-      "size_acres": 564,
-      "percent_contained": 50,
+      "date": "2026-12-01",
+      "size_acres": 567,
+      "percent_contained": 80,
       "resources": {
         "crews": 1,
-        "engines": 3,
-        "helicopters": 1,
-        "total_personnel": 46
+        "engines": 2,
+        "helicopters": 0,
+        "total_personnel": 37
       },
       "lat": null,
       "lng": null
@@ -46,7 +46,7 @@
       "incident_name": "Little Ridge",
       "gacc": "SACC",
       "state": "VA",
-      "date": "2026-11-29",
+      "date": "2026-12-01",
       "size_acres": 1507,
       "percent_contained": 78,
       "resources": {

@@ -1,9 +1,9 @@
 {
-  "matched_at": "2026-11-29T22:05:36.773940+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-11-29-extracted.json",
-  "imsr_date": "2026-11-29",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-11-29.json",
-  "layer_records": 220,
+  "matched_at": "2026-12-02T13:00:37.606137+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-01-extracted.json",
+  "imsr_date": "2026-12-01",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-01.json",
+  "layer_records": 389,
   "extractor_unverified": true,
   "summary": {
     "imsr_incidents": 2,
@@ -13,7 +13,7 @@
     "weak": 0,
     "ambiguous": 0,
     "no_match": 0,
-    "layer_only_count": 218
+    "layer_only_count": 387
   },
   "failure_reasons": {},
   "results": [
@@ -39,9 +39,9 @@
         "ufi": "2026-ALALF-000537",
         "name": "Dugger",
         "state": "AL",
-        "acres": 564,
-        "lat": 33.8738394166107,
-        "lng": -85.5639215476948
+        "acres": 567,
+        "lat": 33.87707341714943,
+        "lng": -85.56770754895612
       },
       "other_candidates": []
     },
@@ -80,12 +80,6 @@
       "name": "Wrights Spring",
       "state": "OR",
       "acres": 55134
-    },
-    {
-      "ufi": "2026-CALPF-002271",
-      "name": "TIMBER",
-      "state": "CA",
-      "acres": 25350
     },
     {
       "ufi": "2026-MTLG14-000775",
@@ -127,13 +121,19 @@
       "ufi": "2026-UTUOA-100254",
       "name": "Slough Canyon",
       "state": "UT",
-      "acres": 4774
+      "acres": 4742.05
     },
     {
       "ufi": "2026-WAOWF-260699",
       "name": "KING",
       "state": "WA",
       "acres": 3427
+    },
+    {
+      "ufi": "2026-MSMNF-000723",
+      "name": "Range 47",
+      "state": "MS",
+      "acres": 2378.77
     }
   ]
 }
