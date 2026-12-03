@@ -1,10 +1,10 @@
 {
   "meta": {
     "source_type": "IMSR_PDF",
-    "source_date": "2026-11-30",
-    "report_label": "IMSR \u2014 2026-11-30 (auto-extracted, UNVERIFIED)",
+    "source_date": "2026-12-03",
+    "report_label": "IMSR \u2014 2026-12-03 (auto-extracted, UNVERIFIED)",
     "parser_version": "imsr_extract.py 0.2.0",
-    "ingested_at": "2026-12-01T05:38:09.799313+00:00",
+    "ingested_at": "2026-12-03T17:07:39.894664+00:00",
     "is_fixture": false,
     "notes": "Auto-extracted from the PDF text layer. UNVERIFIED machine output - a populated field is NOT a verified field. Diff against a hand-verified fixture before trusting anything.",
     "verification": {
@@ -18,8 +18,8 @@
     {
       "gacc": "SACC",
       "gacc_name": "Southern",
-      "preparedness_level": 2,
-      "date": "2026-11-30"
+      "preparedness_level": 1,
+      "date": "2026-12-03"
     }
   ],
   "national_resource_totals_daily": {},
@@ -29,14 +29,14 @@
       "incident_name": "Little Ridge",
       "gacc": "SACC",
       "state": "VA",
-      "date": "2026-11-30",
+      "date": "2026-12-03",
       "size_acres": 1507,
-      "percent_contained": 78,
+      "percent_contained": 77,
       "resources": {
         "crews": 3,
-        "engines": 4,
+        "engines": 2,
         "helicopters": 0,
-        "total_personnel": 85
+        "total_personnel": 83
       },
       "lat": null,
       "lng": null
@@ -46,14 +46,31 @@
       "incident_name": "Dugger",
       "gacc": "SACC",
       "state": "AL",
-      "date": "2026-11-30",
-      "size_acres": 564,
-      "percent_contained": 50,
+      "date": "2026-12-03",
+      "size_acres": 567,
+      "percent_contained": 87,
       "resources": {
         "crews": 1,
-        "engines": 3,
-        "helicopters": 1,
-        "total_personnel": 46
+        "engines": 2,
+        "helicopters": 0,
+        "total_personnel": 34
+      },
+      "lat": null,
+      "lng": null
+    },
+    {
+      "incident_id": "OK-OSA/Apperson",
+      "incident_name": "Apperson",
+      "gacc": "SACC",
+      "state": "OK",
+      "date": "2026-12-03",
+      "size_acres": 311,
+      "percent_contained": 50,
+      "resources": {
+        "crews": 0,
+        "engines": 16,
+        "helicopters": 0,
+        "total_personnel": 33
       },
       "lat": null,
       "lng": null
