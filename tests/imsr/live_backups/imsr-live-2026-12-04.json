@@ -1,13 +1,13 @@
 {
   "meta": {
-    "source_date": "2026-12-01",
-    "generated_at": "2026-12-02T13:00:37.630164+00:00",
+    "source_date": "2026-12-04",
+    "generated_at": "2026-12-04T22:25:10.512316+00:00",
     "generator": "tools/imsr_build_live.py",
     "review_only": true,
     "note": "CURATED current-day IMSR data for the live app. EXACT-tier incidents only; weak/ambiguous/unmatched excluded. UNVERIFIED review data \u2014 not core app truth.",
     "counts": {
       "gac_pl": 1,
-      "exact_incidents": 2
+      "exact_incidents": 3
     }
   },
   "gac_pl": {
@@ -20,7 +20,7 @@
   "exact_incidents": {
     "2026-ALALF-000537": {
       "tier": "EXACT",
-      "report_date": "2026-12-01",
+      "report_date": "2026-12-04",
       "imsr_id": "AL-ALF/Dugger",
       "imsr_name": "Dugger",
       "layer_name": "Dugger",
@@ -28,19 +28,31 @@
       "crews": 1,
       "engines": 2,
       "helicopters": 0,
-      "total_personnel": 37
+      "total_personnel": 29
     },
     "2026-VAVAF-260139": {
       "tier": "EXACT",
-      "report_date": "2026-12-01",
+      "report_date": "2026-12-04",
       "imsr_id": "VA-VAF/Little Ridge",
       "imsr_name": "Little Ridge",
       "layer_name": "Little Ridge",
       "state": "VA",
       "crews": 3,
-      "engines": 4,
+      "engines": 0,
       "helicopters": 0,
-      "total_personnel": 85
+      "total_personnel": 79
+    },
+    "2026-OKOSA-003271": {
+      "tier": "EXACT",
+      "report_date": "2026-12-04",
+      "imsr_id": "OK-OSA/Apperson",
+      "imsr_name": "Apperson",
+      "layer_name": "APPERSON",
+      "state": "OK",
+      "crews": 0,
+      "engines": 16,
+      "helicopters": 0,
+      "total_personnel": 33
     }
   }
 }

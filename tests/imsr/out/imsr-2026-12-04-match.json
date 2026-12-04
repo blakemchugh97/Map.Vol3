@@ -1,19 +1,19 @@
 {
-  "matched_at": "2026-12-02T13:00:37.606137+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-12-01-extracted.json",
-  "imsr_date": "2026-12-01",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-01.json",
-  "layer_records": 389,
+  "matched_at": "2026-12-04T22:25:10.492315+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-04-extracted.json",
+  "imsr_date": "2026-12-04",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-04.json",
+  "layer_records": 315,
   "extractor_unverified": true,
   "summary": {
-    "imsr_incidents": 2,
+    "imsr_incidents": 3,
     "match_rate_pct": 100.0,
-    "exact": 2,
+    "exact": 3,
     "strong": 0,
     "weak": 0,
     "ambiguous": 0,
     "no_match": 0,
-    "layer_only_count": 387
+    "layer_only_count": 312
   },
   "failure_reasons": {},
   "results": [
@@ -72,27 +72,37 @@
         "lng": -79.79137010756708
       },
       "other_candidates": []
+    },
+    {
+      "imsr_id": "OK-OSA/Apperson",
+      "imsr_name": "Apperson",
+      "imsr_unit": "OKOSA",
+      "imsr_state": "OK",
+      "imsr_year": "2026",
+      "final": "EXACT",
+      "reason": "best single candidate",
+      "score": 1.0,
+      "signals": {
+        "name_exact": true,
+        "name_jaccard": 1.0,
+        "name_fuzzy": true,
+        "unit_match": true,
+        "state_match": true,
+        "state_conflict": false,
+        "year_ok": true
+      },
+      "matched_layer": {
+        "ufi": "2026-OKOSA-003271",
+        "name": "APPERSON",
+        "state": "OK",
+        "acres": 310.54,
+        "lat": 36.7095774524389,
+        "lng": -96.75263879296607
+      },
+      "other_candidates": []
     }
   ],
   "layer_only_sample": [
-    {
-      "ufi": "2026-ORFWF-260286",
-      "name": "Wrights Spring",
-      "state": "OR",
-      "acres": 55134
-    },
-    {
-      "ufi": "2026-MTLG14-000775",
-      "name": "Snow",
-      "state": "MT",
-      "acres": 14056
-    },
-    {
-      "ufi": "2026-ORWWF-000531",
-      "name": "McCully",
-      "state": "OR",
-      "acres": 13604
-    },
     {
       "ufi": "2026-ORMHF-000863",
       "name": "AUSTIN",
@@ -106,22 +116,10 @@
       "acres": 9725
     },
     {
-      "ufi": "2026-CAYNP-000100",
-      "name": "DOME",
-      "state": "CA",
-      "acres": 6788
-    },
-    {
       "ufi": "2026-WAOWF-260664",
       "name": "SISI",
       "state": "WA",
       "acres": 4816
-    },
-    {
-      "ufi": "2026-UTUOA-100254",
-      "name": "Slough Canyon",
-      "state": "UT",
-      "acres": 4742.05
     },
     {
       "ufi": "2026-WAOWF-260699",
@@ -130,10 +128,40 @@
       "acres": 3427
     },
     {
-      "ufi": "2026-MSMNF-000723",
-      "name": "Range 47",
-      "state": "MS",
-      "acres": 2378.77
+      "ufi": "2026-KYDBF-260340",
+      "name": "RED - Left Fork RX",
+      "state": "KY",
+      "acres": 2241
+    },
+    {
+      "ufi": "2026-VAVAF-260136",
+      "name": "White Oak Flat",
+      "state": "VA",
+      "acres": 2237
+    },
+    {
+      "ufi": "2026-FLFLS-260601105",
+      "name": "BEE HAVEN (2) (24-06)",
+      "state": "FL",
+      "acres": 2060
+    },
+    {
+      "ufi": "2026-IDSCF-260197",
+      "name": "Bartlett Creek RX",
+      "state": "ID",
+      "acres": 2000
+    },
+    {
+      "ufi": "2026-MTBRF-000340",
+      "name": "Nature Grove",
+      "state": "MT",
+      "acres": 1422
+    },
+    {
+      "ufi": "2026-TXBRR-000438",
+      "name": "BRR FY27 Bermuda Triangle RX",
+      "state": "TX",
+      "acres": 1297
     }
   ]
 }

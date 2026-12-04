@@ -1,0 +1,144 @@
+===== PAGE 1 =====
+Incident Management Situation Report 
+Friday December 4, 2026 – 0730 MDT 
+National Preparedness Level 1 
+ 
+ 
+National Fire Activity: 
+ 
+ 
+ 
+Understanding the IMSR 
+ 
+IMSR Map 
+ 
+Active Incident Resource Summary 
+GACC PL Incidents Cumulative Acres Crews Engines Helicopters Total Personnel Change in Personnel 
+AICC 1 0 0 0 0 0 0 0 
+NWCC 1 0 0 0 0 0 0 0 
+ONCC 1 0 0 0 0 0 0 0 
+OSCC 1 0 0 0 0 0 0 0 
+NRCC 1 0 0 0 0 0 0 0 
+GBCC 1 0 0 0 0 0 0 0 
+SWCC 1 0 0 0 0 0 0 0 
+RMCC 2 0 0 0 0 0 0 0 
+EACC 1 0 0 0 0 0 0 0 
+SACC 1 6 4,616 5 25 1 196 -50 
+Total --- 6 4,616 5 25 1 196 -50 
+ 
+Fire Activity and Teams Assigned Totals 
+Initial attack activity:  Light (18 fires) 
+New large incidents: 0 
+Large fires contained: 0 
+Uncontained large fires:  3 
+CIMTs committed: 0 
+NIMOs committed: 0 
+===== PAGE 2 =====
+Southern Area (PL 1)   
+Fire Activity and Teams Assigned Totals 
+New fires: 3 
+New large incidents: 0 
+Uncontained large fires: 3 
+ 
+Dugger, National Forests in Alabama, USFS. Five miles southeast of Piedmont, AL. Timber. Minimal fire 
+behavior. 
+ 
+Little Ridge, George Washington & Jefferson NF, USFS. Twelve miles southwest of Monterey, VA. Hardwood 
+litter and brush. Minimal fire behavior with smoldering. Last report unless significant activity occurs. 
+ 
+Apperson, Osage Agency, BIA. Two miles west of Burbank, OK. Grass and brush. No new information. Last 
+narrative report unless new information is received. 
+ 
+Incident Name  Unit  Total Acres  Chge in Acres  %  Ctn  Est  Total PPL  Chge in PPL  Crw  Eng  Heli  Strc Lost  $$ CTD  Origin Own  
+Dugger AL-ALF 567 0 87 Ctn 12/4 29 -5 1 2 0 0 160K FS 
+Little Ridge VA-VAF 1,507 0 94 Ctn 12/6 79 -4 3 0 0 0 1.1M FS 
+Apperson OK-OSA 311 --- 50 Ctn 12/6 33 --- 0 16 0 0 13K BIA 
+ 
+===== PAGE 3 =====
+Fires and Acres Yesterday (by Protection): 
+Geographic Area Fires/ Acres BIA BLM FWS NPS ST/OT USFS TOTAL 
+Alaska FIRES 0 0 0 0 0 0 0 
+Alaska ACRES 0 0 0 0 0 0 0 
+Northwest FIRES 0 0 0 0 0 0 0 
+Northwest ACRES 0 0 0 0 0 0 0 
+Northern California FIRES 0 0 0 0 1 0 1 
+Northern California ACRES 0 0 0 0 0 0 0 
+Southern California FIRES 0 0 0 0 1 0 1 
+Southern California ACRES 0 0 0 0 0 0 0 
+Northern Rockies FIRES 0 0 0 0 0 0 0 
+Northern Rockies ACRES 0 0 0 0 0 0 0 
+Great Basin FIRES 0 2 0 0 9 0 11 
+Great Basin ACRES 0 0 0 0 8 0 8 
+Southwest FIRES 2 0 0 0 0 0 2 
+Southwest ACRES 0 0 0 0 0 0 0 
+Rocky Mountain FIRES 0 0 0 0 0 0 0 
+Rocky Mountain ACRES 0 0 0 0 0 0 0 
+Eastern Area FIRES 0 0 0 0 0 0 0 
+Eastern Area ACRES 0 0 0 0 0 0 0 
+Southern Area FIRES 0 0 0 0 3 0 3 
+Southern Area ACRES 0 0 0 0 1 0 1 
+TOTAL FIRES:  2 2 0 0 14 0 18 
+TOTAL ACRES:  0 0 0 0 9 0 10 
+ 
+===== PAGE 4 =====
+Fires and Acres Year-to-Date (by Protection): 
+Geographic Area Fires/ Acres BIA BLM FWS NPS ST/OT USFS TOTAL 
+Alaska FIRES 0 149 0 0 231 41 421 
+Alaska ACRES 0 36,761 0 0 52,184 12 88,957 
+Northwest FIRES 284 316 27 53 1,953 904 3,537 
+Northwest ACRES 310,556 1,978,263 34,141 19,039 566,316 519,617 3,427,931 
+Northern California FIRES 62 18 2 34 2,548 436 3,100 
+Northern California ACRES 7,736 70,418 5 53 20,210 8,380 106,802 
+Southern California FIRES 10 86 5 46 3,622 402 4,171 
+Southern California ACRES 2 9,350 4 25,604 147,161 54,361 236,482 
+Northern Rockies FIRES 318 113 7 4 1,553 602 2,597 
+Northern Rockies ACRES 20,835 9,462 520 6 66,695 115,469 212,986 
+Great Basin FIRES 46 1,184 3 44 1,076 541 2,894 
+Great Basin ACRES 3,172 1,259,917 2 784 275,106 393,415 1,932,397 
+Southwest FIRES 697 223 5 30 819 1,040 2,814 
+Southwest ACRES 3,644 6,417 7,131 806 81,032 113,638 212,668 
+Rocky Mountain FIRES 193 510 17 35 2,113 460 3,328 
+Rocky Mountain ACRES 1,685 35,904 3,964 1,411 1,330,765 211,498 1,585,227 
+Eastern Area FIRES 223 0 27 19 9,294 406 9,969 
+Eastern Area ACRES 1,086 0 344 23 87,202 87,187 175,842 
+Southern Area FIRES 1,202 2 113 142 36,102 879 38,440 
+Southern Area ACRES 88,383 72 52,777 44,952 1,269,021 78,546 1,533,750 
+TOTAL FIRES:  3,035 2,601 206 407 59,311 5,711 71,271 
+TOTAL ACRES:  437,099 3,406,564 98,888 92,677 3,895,691 1,582,125 9,513,043 
+ 
+Ten Year Average Quantity % of Ten Year Average 
+Fires (2016 – 2025 as of today) 55,818 128% 
+Acres (2016 – 2025 as of today) 6,716,207 142% 
+ 
+ 
+Cumulative acres shown in the Active Incident Resource Summary Table may not be reflected in the 
+YTD statistics due to a lag in units completing YTD adjustments in the SIT/209 Application. Otherwise, 
+changes in agency YTD fires and acres reflect more accurate mapping or reporting adjustments. 
+ 
+ 
+ 
+ 
+ 
+===== PAGE 5 =====
+Predictive Services Discussion:  
+ 
+Low pressure will move through the Great Lakes today, with the associated cold front moving through the Ohio, 
+Tennessee, and Lower Mississippi Valleys. Widespread light to moderate rain is expected from the Lower Great 
+Lakes into the Tennessee Valley and ahead of the front from the Appalachians to the Mid-Atlantic and Northeast. 
+The rain will mix with snow in portions of northern New England. Drier conditions are expected today across 
+much of the Plains with temperatures remaining above normal. Another cold front will move through the 
+Intermountain West with light to moderate precipitation, with snow levels of 3,500 to 7,000 feet from north to 
+south. Cold and dry conditions will persist across Interior Alaska, with light precipitation continuing in southwest 
+and south-central Alaska as well as the panhandle. Strong trade winds will persist across Hawai’i today isolated 
+showers for the windward areas. 
+ 
+National Predictive Services Outlook (7-Day Significant Fire Potential Outlook) 
+ 
+National Weather Service, Storm Prediction Center: Fire Weather Outlook Map and discussion 
+National Weather Service: Fire Weather Hazards Map 
+National Weather Service, Weather Prediction Center: National Forecast Chart and  
+Short Range Forecast Discussion 
+ 
+ 
+6 Minutes for Safety topics can be found here.   
+ 
