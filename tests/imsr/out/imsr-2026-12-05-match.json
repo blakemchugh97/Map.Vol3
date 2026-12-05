@@ -1,50 +1,22 @@
 {
-  "matched_at": "2026-12-03T17:07:40.502071+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-12-03-extracted.json",
-  "imsr_date": "2026-12-03",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-03.json",
-  "layer_records": 416,
+  "matched_at": "2026-12-05T22:14:10.445048+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-05-extracted.json",
+  "imsr_date": "2026-12-05",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-05.json",
+  "layer_records": 254,
   "extractor_unverified": true,
   "summary": {
-    "imsr_incidents": 3,
+    "imsr_incidents": 2,
     "match_rate_pct": 100.0,
-    "exact": 3,
+    "exact": 2,
     "strong": 0,
     "weak": 0,
     "ambiguous": 0,
     "no_match": 0,
-    "layer_only_count": 413
+    "layer_only_count": 252
   },
   "failure_reasons": {},
   "results": [
-    {
-      "imsr_id": "VA-VAF/Little Ridge",
-      "imsr_name": "Little Ridge",
-      "imsr_unit": "VAVAF",
-      "imsr_state": "VA",
-      "imsr_year": "2026",
-      "final": "EXACT",
-      "reason": "best single candidate",
-      "score": 1.0,
-      "signals": {
-        "name_exact": true,
-        "name_jaccard": 1.0,
-        "name_fuzzy": true,
-        "unit_match": true,
-        "state_match": true,
-        "state_conflict": false,
-        "year_ok": true
-      },
-      "matched_layer": {
-        "ufi": "2026-VAVAF-260139",
-        "name": "Little Ridge",
-        "state": "VA",
-        "acres": 1507,
-        "lat": 38.313624561401255,
-        "lng": -79.79137010756708
-      },
-      "other_candidates": []
-    },
     {
       "imsr_id": "AL-ALF/Dugger",
       "imsr_name": "Dugger",
@@ -116,12 +88,6 @@
       "acres": 9725
     },
     {
-      "ufi": "2026-CAYNP-000100",
-      "name": "DOME",
-      "state": "CA",
-      "acres": 6788
-    },
-    {
       "ufi": "2026-WAOWF-260664",
       "name": "SISI",
       "state": "WA",
@@ -134,10 +100,10 @@
       "acres": 3427
     },
     {
-      "ufi": "2026-MSMNF-000723",
-      "name": "Range 47",
-      "state": "MS",
-      "acres": 2378.77
+      "ufi": "2026-KYDBF-260340",
+      "name": "RED - Left Fork RX",
+      "state": "KY",
+      "acres": 2241
     },
     {
       "ufi": "2026-VAVAF-260136",
@@ -156,6 +122,12 @@
       "name": "Bartlett Creek RX",
       "state": "ID",
       "acres": 2000
+    },
+    {
+      "ufi": "2026-VAVAF-260139",
+      "name": "Little Ridge",
+      "state": "VA",
+      "acres": 1507
     },
     {
       "ufi": "2026-MTBRF-000340",

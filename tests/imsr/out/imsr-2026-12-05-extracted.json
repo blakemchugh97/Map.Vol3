@@ -1,10 +1,10 @@
 {
   "meta": {
     "source_type": "IMSR_PDF",
-    "source_date": "2026-12-03",
-    "report_label": "IMSR \u2014 2026-12-03 (auto-extracted, UNVERIFIED)",
+    "source_date": "2026-12-05",
+    "report_label": "IMSR \u2014 2026-12-05 (auto-extracted, UNVERIFIED)",
     "parser_version": "imsr_extract.py 0.2.0",
-    "ingested_at": "2026-12-03T17:07:39.894664+00:00",
+    "ingested_at": "2026-12-05T22:14:10.232429+00:00",
     "is_fixture": false,
     "notes": "Auto-extracted from the PDF text layer. UNVERIFIED machine output - a populated field is NOT a verified field. Diff against a hand-verified fixture before trusting anything.",
     "verification": {
@@ -19,41 +19,24 @@
       "gacc": "SACC",
       "gacc_name": "Southern",
       "preparedness_level": 1,
-      "date": "2026-12-03"
+      "date": "2026-12-05"
     }
   ],
   "national_resource_totals_daily": {},
   "incident_resources_daily": [
     {
-      "incident_id": "VA-VAF/Little Ridge",
-      "incident_name": "Little Ridge",
-      "gacc": "SACC",
-      "state": "VA",
-      "date": "2026-12-03",
-      "size_acres": 1507,
-      "percent_contained": 77,
-      "resources": {
-        "crews": 3,
-        "engines": 2,
-        "helicopters": 0,
-        "total_personnel": 83
-      },
-      "lat": null,
-      "lng": null
-    },
-    {
       "incident_id": "AL-ALF/Dugger",
       "incident_name": "Dugger",
       "gacc": "SACC",
       "state": "AL",
-      "date": "2026-12-03",
+      "date": "2026-12-05",
       "size_acres": 567,
       "percent_contained": 87,
       "resources": {
         "crews": 1,
         "engines": 2,
         "helicopters": 0,
-        "total_personnel": 34
+        "total_personnel": 29
       },
       "lat": null,
       "lng": null
@@ -63,7 +46,7 @@
       "incident_name": "Apperson",
       "gacc": "SACC",
       "state": "OK",
-      "date": "2026-12-03",
+      "date": "2026-12-05",
       "size_acres": 311,
       "percent_contained": 50,
       "resources": {
