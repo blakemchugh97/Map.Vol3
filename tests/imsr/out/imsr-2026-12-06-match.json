@@ -1,19 +1,19 @@
 {
-  "matched_at": "2026-12-04T22:25:10.492315+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-12-04-extracted.json",
-  "imsr_date": "2026-12-04",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-04.json",
-  "layer_records": 315,
+  "matched_at": "2026-12-06T22:18:44.660580+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-06-extracted.json",
+  "imsr_date": "2026-12-06",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-06.json",
+  "layer_records": 196,
   "extractor_unverified": true,
   "summary": {
-    "imsr_incidents": 3,
+    "imsr_incidents": 2,
     "match_rate_pct": 100.0,
-    "exact": 3,
+    "exact": 2,
     "strong": 0,
     "weak": 0,
     "ambiguous": 0,
     "no_match": 0,
-    "layer_only_count": 312
+    "layer_only_count": 194
   },
   "failure_reasons": {},
   "results": [
@@ -42,34 +42,6 @@
         "acres": 567,
         "lat": 33.87707341714943,
         "lng": -85.56770754895612
-      },
-      "other_candidates": []
-    },
-    {
-      "imsr_id": "VA-VAF/Little Ridge",
-      "imsr_name": "Little Ridge",
-      "imsr_unit": "VAVAF",
-      "imsr_state": "VA",
-      "imsr_year": "2026",
-      "final": "EXACT",
-      "reason": "best single candidate",
-      "score": 1.0,
-      "signals": {
-        "name_exact": true,
-        "name_jaccard": 1.0,
-        "name_fuzzy": true,
-        "unit_match": true,
-        "state_match": true,
-        "state_conflict": false,
-        "year_ok": true
-      },
-      "matched_layer": {
-        "ufi": "2026-VAVAF-260139",
-        "name": "Little Ridge",
-        "state": "VA",
-        "acres": 1507,
-        "lat": 38.313624561401255,
-        "lng": -79.79137010756708
       },
       "other_candidates": []
     },
@@ -152,16 +124,16 @@
       "acres": 2000
     },
     {
+      "ufi": "2026-VAVAF-260139",
+      "name": "Little Ridge",
+      "state": "VA",
+      "acres": 1507
+    },
+    {
       "ufi": "2026-MTBRF-000340",
       "name": "Nature Grove",
       "state": "MT",
       "acres": 1422
-    },
-    {
-      "ufi": "2026-TXBRR-000438",
-      "name": "BRR FY27 Bermuda Triangle RX",
-      "state": "TX",
-      "acres": 1297
     }
   ]
 }
