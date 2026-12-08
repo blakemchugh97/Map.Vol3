@@ -1,50 +1,22 @@
 {
-  "matched_at": "2026-12-05T22:14:10.445048+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-12-05-extracted.json",
-  "imsr_date": "2026-12-05",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-05.json",
-  "layer_records": 254,
+  "matched_at": "2026-12-08T04:10:45.007565+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-07-extracted.json",
+  "imsr_date": "2026-12-07",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-07.json",
+  "layer_records": 220,
   "extractor_unverified": true,
   "summary": {
-    "imsr_incidents": 2,
+    "imsr_incidents": 1,
     "match_rate_pct": 100.0,
-    "exact": 2,
+    "exact": 1,
     "strong": 0,
     "weak": 0,
     "ambiguous": 0,
     "no_match": 0,
-    "layer_only_count": 252
+    "layer_only_count": 219
   },
   "failure_reasons": {},
   "results": [
-    {
-      "imsr_id": "AL-ALF/Dugger",
-      "imsr_name": "Dugger",
-      "imsr_unit": "ALALF",
-      "imsr_state": "AL",
-      "imsr_year": "2026",
-      "final": "EXACT",
-      "reason": "best single candidate",
-      "score": 1.0,
-      "signals": {
-        "name_exact": true,
-        "name_jaccard": 1.0,
-        "name_fuzzy": true,
-        "unit_match": true,
-        "state_match": true,
-        "state_conflict": false,
-        "year_ok": true
-      },
-      "matched_layer": {
-        "ufi": "2026-ALALF-000537",
-        "name": "Dugger",
-        "state": "AL",
-        "acres": 567,
-        "lat": 33.87707341714943,
-        "lng": -85.56770754895612
-      },
-      "other_candidates": []
-    },
     {
       "imsr_id": "OK-OSA/Apperson",
       "imsr_name": "Apperson",
@@ -76,22 +48,10 @@
   ],
   "layer_only_sample": [
     {
-      "ufi": "2026-ORMHF-000863",
-      "name": "AUSTIN",
-      "state": "OR",
-      "acres": 12888
-    },
-    {
       "ufi": "2026-MTFNF-000393",
       "name": "Camp Creek",
       "state": "MT",
       "acres": 9725
-    },
-    {
-      "ufi": "2026-WAOWF-260664",
-      "name": "SISI",
-      "state": "WA",
-      "acres": 4816
     },
     {
       "ufi": "2026-WAOWF-260699",
@@ -134,6 +94,18 @@
       "name": "Nature Grove",
       "state": "MT",
       "acres": 1422
+    },
+    {
+      "ufi": "2026-TXBRR-000438",
+      "name": "BRR FY27 Bermuda Triangle RX",
+      "state": "TX",
+      "acres": 1297
+    },
+    {
+      "ufi": "2026-WIWIS-RX3541",
+      "name": "rx-Scuppernong South",
+      "state": "WI",
+      "acres": 1126.3
     }
   ]
 }
