@@ -1,10 +1,10 @@
 {
   "meta": {
     "source_type": "IMSR_PDF",
-    "source_date": "2026-12-06",
-    "report_label": "IMSR \u2014 2026-12-06 (auto-extracted, UNVERIFIED)",
+    "source_date": "2026-12-08",
+    "report_label": "IMSR \u2014 2026-12-08 (auto-extracted, UNVERIFIED)",
     "parser_version": "imsr_extract.py 0.2.0",
-    "ingested_at": "2026-12-06T22:18:44.384969+00:00",
+    "ingested_at": "2026-12-09T01:14:26.877970+00:00",
     "is_fixture": false,
     "notes": "Auto-extracted from the PDF text layer. UNVERIFIED machine output - a populated field is NOT a verified field. Diff against a hand-verified fixture before trusting anything.",
     "verification": {
@@ -19,24 +19,24 @@
       "gacc": "SACC",
       "gacc_name": "Southern",
       "preparedness_level": 1,
-      "date": "2026-12-06"
+      "date": "2026-12-08"
     }
   ],
   "national_resource_totals_daily": {},
   "incident_resources_daily": [
     {
-      "incident_id": "AL-ALF/Dugger",
-      "incident_name": "Dugger",
+      "incident_id": "OK-OKS/Hemlock Branch 1",
+      "incident_name": "Hemlock Branch 1",
       "gacc": "SACC",
-      "state": "AL",
-      "date": "2026-12-06",
-      "size_acres": 567,
-      "percent_contained": 90,
+      "state": "OK",
+      "date": "2026-12-08",
+      "size_acres": 101,
+      "percent_contained": 100,
       "resources": {
-        "crews": 1,
+        "crews": 0,
         "engines": 2,
         "helicopters": 0,
-        "total_personnel": 27
+        "total_personnel": 5
       },
       "lat": null,
       "lng": null
@@ -46,14 +46,14 @@
       "incident_name": "Apperson",
       "gacc": "SACC",
       "state": "OK",
-      "date": "2026-12-06",
+      "date": "2026-12-08",
       "size_acres": 311,
-      "percent_contained": 50,
+      "percent_contained": 100,
       "resources": {
         "crews": 0,
-        "engines": 16,
+        "engines": 2,
         "helicopters": 0,
-        "total_personnel": 33
+        "total_personnel": 16
       },
       "lat": null,
       "lng": null

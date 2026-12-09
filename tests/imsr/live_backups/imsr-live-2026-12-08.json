@@ -1,7 +1,7 @@
 {
   "meta": {
-    "source_date": "2026-12-06",
-    "generated_at": "2026-12-06T22:18:44.680479+00:00",
+    "source_date": "2026-12-08",
+    "generated_at": "2026-12-09T01:14:27.133188+00:00",
     "generator": "tools/imsr_build_live.py",
     "review_only": true,
     "note": "CURATED current-day IMSR data for the live app. EXACT-tier incidents only; weak/ambiguous/unmatched excluded. UNVERIFIED review data \u2014 not core app truth.",
@@ -18,29 +18,29 @@
     "national_preparedness_level": null
   },
   "exact_incidents": {
-    "2026-ALALF-000537": {
+    "2026-OKOKS-261283": {
       "tier": "EXACT",
-      "report_date": "2026-12-06",
-      "imsr_id": "AL-ALF/Dugger",
-      "imsr_name": "Dugger",
-      "layer_name": "Dugger",
-      "state": "AL",
-      "crews": 1,
+      "report_date": "2026-12-08",
+      "imsr_id": "OK-OKS/Hemlock Branch 1",
+      "imsr_name": "Hemlock Branch 1",
+      "layer_name": "Hemlock Branch 1",
+      "state": "OK",
+      "crews": 0,
       "engines": 2,
       "helicopters": 0,
-      "total_personnel": 27
+      "total_personnel": 5
     },
     "2026-OKOSA-003271": {
       "tier": "EXACT",
-      "report_date": "2026-12-06",
+      "report_date": "2026-12-08",
       "imsr_id": "OK-OSA/Apperson",
       "imsr_name": "Apperson",
       "layer_name": "APPERSON",
       "state": "OK",
       "crews": 0,
-      "engines": 16,
+      "engines": 2,
       "helicopters": 0,
-      "total_personnel": 33
+      "total_personnel": 16
     }
   }
 }
