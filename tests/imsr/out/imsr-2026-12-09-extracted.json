@@ -1,0 +1,23 @@
+{
+  "meta": {
+    "source_type": "IMSR_PDF",
+    "source_date": "2026-12-09",
+    "report_label": "IMSR \u2014 2026-12-09 (auto-extracted, UNVERIFIED)",
+    "parser_version": "imsr_extract.py 0.2.0",
+    "ingested_at": "2026-12-10T05:36:02.419781+00:00",
+    "is_fixture": false,
+    "notes": "Auto-extracted from the PDF text layer. UNVERIFIED machine output - a populated field is NOT a verified field. Diff against a hand-verified fixture before trusting anything.",
+    "verification": {
+      "verified_by": null,
+      "verified_at": null,
+      "verification_method": null,
+      "verification_notes": null
+    }
+  },
+  "gac_pl_daily": [],
+  "national_resource_totals_daily": {},
+  "incident_resources_daily": [],
+  "_extractor_warnings": [
+    "national_totals: 'Total' summary row not found"
+  ]
+}

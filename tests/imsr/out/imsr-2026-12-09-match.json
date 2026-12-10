@@ -1,0 +1,82 @@
+{
+  "matched_at": "2026-12-10T05:36:03.634966+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-09-extracted.json",
+  "imsr_date": "2026-12-09",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-09.json",
+  "layer_records": 323,
+  "extractor_unverified": true,
+  "summary": {
+    "imsr_incidents": 0,
+    "match_rate_pct": 0.0,
+    "exact": 0,
+    "strong": 0,
+    "weak": 0,
+    "ambiguous": 0,
+    "no_match": 0,
+    "layer_only_count": 323
+  },
+  "failure_reasons": {},
+  "results": [],
+  "layer_only_sample": [
+    {
+      "ufi": "2026-CALPF-002475",
+      "name": "Plaskett",
+      "state": "CA",
+      "acres": 29993
+    },
+    {
+      "ufi": "2026-KYDBF-260340",
+      "name": "RED - Left Fork RX",
+      "state": "KY",
+      "acres": 2241
+    },
+    {
+      "ufi": "2026-FLFLS-260601105",
+      "name": "BEE HAVEN (2) (24-06)",
+      "state": "FL",
+      "acres": 2060
+    },
+    {
+      "ufi": "2026-IDSCF-260197",
+      "name": "Bartlett Creek RX",
+      "state": "ID",
+      "acres": 2000
+    },
+    {
+      "ufi": "2026-MTBRF-000340",
+      "name": "Nature Grove",
+      "state": "MT",
+      "acres": 1422
+    },
+    {
+      "ufi": "2026-TXBRR-000438",
+      "name": "BRR FY27 Bermuda Triangle RX",
+      "state": "TX",
+      "acres": 1297
+    },
+    {
+      "ufi": "2026-TXBRR-000444",
+      "name": "BRR FY 27 Butterfly RX",
+      "state": "TX",
+      "acres": 1094
+    },
+    {
+      "ufi": "2026-TXBBR-000422",
+      "name": "BBR FY 27 Hunter RX",
+      "state": "TX",
+      "acres": 1016
+    },
+    {
+      "ufi": "2026-MTCES-266405",
+      "name": "Roe 2",
+      "state": "MT",
+      "acres": 978
+    },
+    {
+      "ufi": "2026-UTUWF-200860",
+      "name": "Cold Springs RX",
+      "state": "UT",
+      "acres": 904
+    }
+  ]
+}

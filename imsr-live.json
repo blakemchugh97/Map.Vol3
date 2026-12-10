@@ -1,46 +1,19 @@
 {
   "meta": {
-    "source_date": "2026-12-08",
-    "generated_at": "2026-12-09T01:14:27.133188+00:00",
+    "source_date": "2026-12-09",
+    "generated_at": "2026-12-10T05:36:03.651807+00:00",
     "generator": "tools/imsr_build_live.py",
     "review_only": true,
     "note": "CURATED current-day IMSR data for the live app. EXACT-tier incidents only; weak/ambiguous/unmatched excluded. UNVERIFIED review data \u2014 not core app truth.",
     "counts": {
-      "gac_pl": 1,
-      "exact_incidents": 2
+      "gac_pl": 0,
+      "exact_incidents": 0
     }
   },
-  "gac_pl": {
-    "SACC": 1
-  },
+  "gac_pl": {},
   "national_totals": {
     "date": null,
     "national_preparedness_level": null
   },
-  "exact_incidents": {
-    "2026-OKOKS-261283": {
-      "tier": "EXACT",
-      "report_date": "2026-12-08",
-      "imsr_id": "OK-OKS/Hemlock Branch 1",
-      "imsr_name": "Hemlock Branch 1",
-      "layer_name": "Hemlock Branch 1",
-      "state": "OK",
-      "crews": 0,
-      "engines": 2,
-      "helicopters": 0,
-      "total_personnel": 5
-    },
-    "2026-OKOSA-003271": {
-      "tier": "EXACT",
-      "report_date": "2026-12-08",
-      "imsr_id": "OK-OSA/Apperson",
-      "imsr_name": "Apperson",
-      "layer_name": "APPERSON",
-      "state": "OK",
-      "crews": 0,
-      "engines": 2,
-      "helicopters": 0,
-      "total_personnel": 16
-    }
-  }
+  "exact_incidents": {}
 }
