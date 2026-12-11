@@ -1,0 +1,123 @@
+===== PAGE 1 =====
+Incident Management Situation Report 
+Thursday December 10, 2026 – 0730 MDT 
+National Preparedness Level 1 
+ 
+ 
+National Fire Activity: 
+ 
+ 
+ 
+Understanding the IMSR 
+ 
+IMSR Map 
+ 
+Active Incident Resource Summary 
+GACC PL Incidents Cumulative Acres Crews Engines Helicopters Total Personnel Change in Personnel 
+AICC 1 0 0 0 0 0 0 0 
+NWCC 1 0 0 0 0 0 0 0 
+ONCC 1 0 0 0 0 0 0 0 
+OSCC 1 0 0 0 0 0 0 0 
+NRCC 1 0 0 0 0 0 0 0 
+GBCC 1 0 0 0 0 0 0 0 
+SWCC 1 0 0 0 0 0 0 0 
+RMCC 1 1 7,359 0 0 0 1 0 
+EACC 1 1 821 0 0 0 2 0 
+SACC 1 5 4,139 2 22 1 130 17 
+Total --- 7 12,319 2 22 1 133 17 
+ 
+Fire Activity and Teams Assigned Totals 
+Initial attack activity:  Light (11 fires) 
+New large incidents: 0 
+Large fires contained: 0 
+Uncontained large fires:  0 
+CIMTs committed: 0 
+NIMOs committed: 0 
+===== PAGE 2 =====
+Fires and Acres Yesterday (by Protection): 
+Geographic Area Fires/ Acres BIA BLM FWS NPS ST/OT USFS TOTAL 
+Alaska FIRES 0 0 0 0 0 0 0 
+Alaska ACRES 0 0 0 0 0 0 0 
+Northwest FIRES 0 0 0 0 0 0 0 
+Northwest ACRES 0 0 0 0 0 0 0 
+Northern California FIRES 0 0 0 0 1 0 1 
+Northern California ACRES 0 0 0 0 1 0 1 
+Southern California FIRES 0 0 0 0 4 1 5 
+Southern California ACRES 0 0 0 0 0 0 0 
+Northern Rockies FIRES 3 0 0 0 0 0 3 
+Northern Rockies ACRES 0 0 0 0 0 0 0 
+Great Basin FIRES 0 0 0 0 0 0 0 
+Great Basin ACRES 0 0 0 0 0 0 0 
+Southwest FIRES 0 0 0 0 0 0 0 
+Southwest ACRES 0 0 0 0 0 0 0 
+Rocky Mountain FIRES 0 0 0 0 1 0 1 
+Rocky Mountain ACRES 0 0 0 0 0 0 0 
+Eastern Area FIRES 0 0 0 0 0 0 0 
+Eastern Area ACRES 0 0 0 0 0 0 0 
+Southern Area FIRES 0 0 0 0 1 0 1 
+Southern Area ACRES 0 0 0 0 0 0 0 
+TOTAL FIRES:  3 0 0 0 7 1 11 
+TOTAL ACRES:  0 0 0 0 1 0 1 
+ 
+===== PAGE 3 =====
+Fires and Acres Year-to-Date (by Protection): 
+Geographic Area Fires/ Acres BIA BLM FWS NPS ST/OT USFS TOTAL 
+Alaska FIRES 0 149 0 0 231 41 421 
+Alaska ACRES 0 36,761 0 0 52,184 12 88,957 
+Northwest FIRES 284 316 27 53 1,953 905 3,538 
+Northwest ACRES 310,556 1,978,263 34,141 19,039 566,316 519,617 3,427,931 
+Northern California FIRES 62 18 2 34 2,549 438 3,103 
+Northern California ACRES 7,736 70,418 5 53 20,211 8,380 106,803 
+Southern California FIRES 10 86 5 46 3,629 403 4,179 
+Southern California ACRES 2 9,350 4 25,604 147,161 54,361 236,482 
+Northern Rockies FIRES 323 113 7 4 1,553 602 2,602 
+Northern Rockies ACRES 20,852 9,462 520 6 66,695 115,469 213,003 
+Great Basin FIRES 46 1,184 3 44 1,076 541 2,894 
+Great Basin ACRES 3,172 1,259,917 2 784 275,106 393,415 1,932,397 
+Southwest FIRES 697 224 5 30 819 1,040 2,815 
+Southwest ACRES 3,644 6,422 7,131 806 81,032 113,638 212,673 
+Rocky Mountain FIRES 193 510 17 35 2,115 460 3,330 
+Rocky Mountain ACRES 1,685 35,904 3,964 1,411 1,330,765 211,498 1,585,227 
+Eastern Area FIRES 223 0 28 19 9,312 420 10,002 
+Eastern Area ACRES 1,086 0 344 23 87,214 87,271 175,937 
+Southern Area FIRES 1,205 2 114 142 36,381 881 38,725 
+Southern Area ACRES 88,386 72 52,777 44,952 1,274,849 78,537 1,539,573 
+TOTAL FIRES:  3,043 2,602 208 407 59,618 5,731 71,609 
+TOTAL ACRES:  437,119 3,406,569 98,889 92,677 3,901,532 1,582,199 9,518,985 
+ 
+Ten Year Average Quantity % of Ten Year Average 
+Fires (2016 – 2025 as of today) 56,815 126% 
+Acres (2016 – 2025 as of today) 6,795,415 140% 
+ 
+ 
+Cumulative acres shown in the Active Incident Resource Summary Table may not be reflected in the 
+YTD statistics due to a lag in units completing YTD adjustments in the SIT/209 Application. Otherwise, 
+changes in agency YTD fires and acres reflect more accurate mapping or reporting adjustments. 
+ 
+ 
+ 
+ 
+ 
+===== PAGE 4 =====
+Predictive Services Discussion:  
+ 
+A Pacific storm will move into the Northwest today and into the northern Rockies overnight, with moderate 
+precipitation near and west of the Cascades and light precipitation to the east. However, much of the Columbia 
+Basin will be breezy and dry due to downsloping west winds. Snow levels will start near 5,000 to 6,000 feet 
+before falling to 2,000 feet overnight. The southern half of the West will persist as temperatures warm to slightly 
+above normal. A cold front will move through the Great Lakes into the Appalachians and Mid-Atlantic, with 
+scattered showers, falling as snow in Upper Michigan and the higher elevations of the Appalachians. Cold 
+temperatures will continue across much of Alaska today, with light snow gradually ending across the southern 
+and eastern Interior, with more snow moving into southwest Alaska tonight. Trade winds in Hawai’i will weaken 
+slightly but continue to be breezy, with scattered windward showers and isolated leeward showers. 
+ 
+National Predictive Services Outlook (7-Day Significant Fire Potential Outlook) 
+ 
+National Weather Service, Storm Prediction Center: Fire Weather Outlook Map and discussion 
+National Weather Service: Fire Weather Hazards Map 
+National Weather Service, Weather Prediction Center: National Forecast Chart and  
+Short Range Forecast Discussion 
+ 
+ 
+6 Minutes for Safety topics can be found here.   
+ 
