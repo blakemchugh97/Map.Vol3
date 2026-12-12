@@ -1,9 +1,9 @@
 {
-  "matched_at": "2026-12-10T05:36:03.634966+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-12-09-extracted.json",
-  "imsr_date": "2026-12-09",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-09.json",
-  "layer_records": 323,
+  "matched_at": "2026-12-12T07:33:04.601285+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-11-extracted.json",
+  "imsr_date": "2026-12-11",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-11.json",
+  "layer_records": 367,
   "extractor_unverified": true,
   "summary": {
     "imsr_incidents": 0,
@@ -13,7 +13,7 @@
     "weak": 0,
     "ambiguous": 0,
     "no_match": 0,
-    "layer_only_count": 323
+    "layer_only_count": 367
   },
   "failure_reasons": {},
   "results": [],
@@ -25,10 +25,10 @@
       "acres": 29993
     },
     {
-      "ufi": "2026-KYDBF-260340",
-      "name": "RED - Left Fork RX",
-      "state": "KY",
-      "acres": 2241
+      "ufi": "2026-TXMCR-000378",
+      "name": "Star Lake",
+      "state": "TX",
+      "acres": 16412
     },
     {
       "ufi": "2026-FLFLS-260601105",
