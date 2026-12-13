@@ -1,10 +1,10 @@
 {
   "meta": {
     "source_type": "IMSR_PDF",
-    "source_date": "2026-12-10",
-    "report_label": "IMSR \u2014 2026-12-10 (auto-extracted, UNVERIFIED)",
+    "source_date": "2026-12-12",
+    "report_label": "IMSR \u2014 2026-12-12 (auto-extracted, UNVERIFIED)",
     "parser_version": "imsr_extract.py 0.2.0",
-    "ingested_at": "2026-12-11T07:31:36.902648+00:00",
+    "ingested_at": "2026-12-13T05:53:36.534688+00:00",
     "is_fixture": false,
     "notes": "Auto-extracted from the PDF text layer. UNVERIFIED machine output - a populated field is NOT a verified field. Diff against a hand-verified fixture before trusting anything.",
     "verification": {
