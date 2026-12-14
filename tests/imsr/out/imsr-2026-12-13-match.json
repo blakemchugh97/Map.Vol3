@@ -1,22 +1,51 @@
 {
-  "matched_at": "2026-12-12T07:33:04.601285+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-12-11-extracted.json",
-  "imsr_date": "2026-12-11",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-11.json",
-  "layer_records": 367,
+  "matched_at": "2026-12-14T05:30:49.362446+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-13-extracted.json",
+  "imsr_date": "2026-12-13",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-13.json",
+  "layer_records": 238,
   "extractor_unverified": true,
   "summary": {
-    "imsr_incidents": 0,
-    "match_rate_pct": 0.0,
-    "exact": 0,
+    "imsr_incidents": 1,
+    "match_rate_pct": 100.0,
+    "exact": 1,
     "strong": 0,
     "weak": 0,
     "ambiguous": 0,
     "no_match": 0,
-    "layer_only_count": 367
+    "layer_only_count": 237
   },
   "failure_reasons": {},
-  "results": [],
+  "results": [
+    {
+      "imsr_id": "AZ-CRD/Marsh 2",
+      "imsr_name": "Marsh 2",
+      "imsr_unit": "AZCRD",
+      "imsr_state": "AZ",
+      "imsr_year": "2026",
+      "final": "EXACT",
+      "reason": "best single candidate",
+      "score": 1.0,
+      "signals": {
+        "name_exact": true,
+        "name_jaccard": 1.0,
+        "name_fuzzy": true,
+        "unit_match": true,
+        "state_match": true,
+        "state_conflict": false,
+        "year_ok": true
+      },
+      "matched_layer": {
+        "ufi": "2026-AZCRD-001093",
+        "name": "Marsh 2",
+        "state": "AZ",
+        "acres": 908,
+        "lat": 32.87113791771323,
+        "lng": -114.45529442914919
+      },
+      "other_candidates": []
+    }
+  ],
   "layer_only_sample": [
     {
       "ufi": "2026-CALPF-002475",
