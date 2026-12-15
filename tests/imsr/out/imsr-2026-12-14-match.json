@@ -1,0 +1,111 @@
+{
+  "matched_at": "2026-12-15T11:56:03.451945+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-14-extracted.json",
+  "imsr_date": "2026-12-14",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-14.json",
+  "layer_records": 294,
+  "extractor_unverified": true,
+  "summary": {
+    "imsr_incidents": 1,
+    "match_rate_pct": 100.0,
+    "exact": 1,
+    "strong": 0,
+    "weak": 0,
+    "ambiguous": 0,
+    "no_match": 0,
+    "layer_only_count": 293
+  },
+  "failure_reasons": {},
+  "results": [
+    {
+      "imsr_id": "AZ-CRD/Marsh 2",
+      "imsr_name": "Marsh 2",
+      "imsr_unit": "AZCRD",
+      "imsr_state": "AZ",
+      "imsr_year": "2026",
+      "final": "EXACT",
+      "reason": "best single candidate",
+      "score": 1.0,
+      "signals": {
+        "name_exact": true,
+        "name_jaccard": 1.0,
+        "name_fuzzy": true,
+        "unit_match": true,
+        "state_match": true,
+        "state_conflict": false,
+        "year_ok": true
+      },
+      "matched_layer": {
+        "ufi": "2026-AZCRD-001093",
+        "name": "Marsh 2",
+        "state": "AZ",
+        "acres": 908,
+        "lat": 32.87113791771323,
+        "lng": -114.45529442914919
+      },
+      "other_candidates": []
+    }
+  ],
+  "layer_only_sample": [
+    {
+      "ufi": "2026-CALPF-002475",
+      "name": "Plaskett",
+      "state": "CA",
+      "acres": 29993
+    },
+    {
+      "ufi": "2026-FLFLS-260601105",
+      "name": "BEE HAVEN (2) (24-06)",
+      "state": "FL",
+      "acres": 2060
+    },
+    {
+      "ufi": "2026-IDSCF-260197",
+      "name": "Bartlett Creek RX",
+      "state": "ID",
+      "acres": 2000
+    },
+    {
+      "ufi": "2026-TXBRR-000438",
+      "name": "BRR FY27 Bermuda Triangle RX",
+      "state": "TX",
+      "acres": 1297
+    },
+    {
+      "ufi": "2026-TXBRR-000444",
+      "name": "BRR FY 27 Butterfly RX",
+      "state": "TX",
+      "acres": 1094
+    },
+    {
+      "ufi": "2026-TXBBR-000422",
+      "name": "BBR FY 27 Hunter RX",
+      "state": "TX",
+      "acres": 1016
+    },
+    {
+      "ufi": "2026-MTCES-266405",
+      "name": "Roe 2",
+      "state": "MT",
+      "acres": 978
+    },
+    {
+      "ufi": "2026-UTUWF-200860",
+      "name": "Cold Springs RX",
+      "state": "UT",
+      "acres": 904
+    },
+    {
+      "ufi": "2026-NHWMF-000182",
+      "name": "Wild River",
+      "state": "NH",
+      "acres": 821
+    },
+    {
+      "ufi": "2026-COSJF-000985",
+      "name": "Swiss Roll",
+      "state": "CO",
+      "acres": 777
+    }
+  ]
+}

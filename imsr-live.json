@@ -1,7 +1,7 @@
 {
   "meta": {
-    "source_date": "2026-12-13",
-    "generated_at": "2026-12-14T05:30:49.383507+00:00",
+    "source_date": "2026-12-14",
+    "generated_at": "2026-12-15T11:56:03.474403+00:00",
     "generator": "tools/imsr_build_live.py",
     "review_only": true,
     "note": "CURATED current-day IMSR data for the live app. EXACT-tier incidents only; weak/ambiguous/unmatched excluded. UNVERIFIED review data \u2014 not core app truth.",
@@ -20,15 +20,15 @@
   "exact_incidents": {
     "2026-AZCRD-001093": {
       "tier": "EXACT",
-      "report_date": "2026-12-13",
+      "report_date": "2026-12-14",
       "imsr_id": "AZ-CRD/Marsh 2",
       "imsr_name": "Marsh 2",
       "layer_name": "Marsh 2",
       "state": "AZ",
       "crews": 1,
-      "engines": 4,
+      "engines": 9,
       "helicopters": 0,
-      "total_personnel": 40
+      "total_personnel": 50
     }
   }
 }
