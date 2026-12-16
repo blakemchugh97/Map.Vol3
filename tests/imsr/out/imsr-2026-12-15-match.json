@@ -1,9 +1,9 @@
 {
-  "matched_at": "2026-12-14T05:30:49.362446+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-12-13-extracted.json",
-  "imsr_date": "2026-12-13",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-13.json",
-  "layer_records": 238,
+  "matched_at": "2026-12-16T07:19:49.027728+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-15-extracted.json",
+  "imsr_date": "2026-12-15",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-15.json",
+  "layer_records": 339,
   "extractor_unverified": true,
   "summary": {
     "imsr_incidents": 1,
@@ -13,7 +13,7 @@
     "weak": 0,
     "ambiguous": 0,
     "no_match": 0,
-    "layer_only_count": 237
+    "layer_only_count": 338
   },
   "failure_reasons": {},
   "results": [
@@ -48,16 +48,16 @@
   ],
   "layer_only_sample": [
     {
+      "ufi": "2026-NVWID-020620",
+      "name": "McConnell",
+      "state": "NV",
+      "acres": 33816
+    },
+    {
       "ufi": "2026-CALPF-002475",
       "name": "Plaskett",
       "state": "CA",
       "acres": 29993
-    },
-    {
-      "ufi": "2026-TXMCR-000378",
-      "name": "Star Lake",
-      "state": "TX",
-      "acres": 16412
     },
     {
       "ufi": "2026-FLFLS-260601105",
@@ -72,12 +72,6 @@
       "acres": 2000
     },
     {
-      "ufi": "2026-MTBRF-000340",
-      "name": "Nature Grove",
-      "state": "MT",
-      "acres": 1422
-    },
-    {
       "ufi": "2026-TXBRR-000438",
       "name": "BRR FY27 Bermuda Triangle RX",
       "state": "TX",
@@ -90,7 +84,7 @@
       "acres": 1094
     },
     {
-      "ufi": "2026-TXBBR-000422",
+      "ufi": "2026-TXHGR-000422",
       "name": "BBR FY 27 Hunter RX",
       "state": "TX",
       "acres": 1016
@@ -106,6 +100,12 @@
       "name": "Cold Springs RX",
       "state": "UT",
       "acres": 904
+    },
+    {
+      "ufi": "2026-NHWMF-000182",
+      "name": "Wild River",
+      "state": "NH",
+      "acres": 821
     }
   ]
 }

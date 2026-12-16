@@ -1,0 +1,136 @@
+===== PAGE 1 =====
+Incident Management Situation Report 
+Tuesday December 15, 2026 – 0730 MDT 
+National Preparedness Level 1 
+ 
+ 
+National Fire Activity: 
+ 
+ 
+ 
+Understanding the IMSR 
+ 
+IMSR Map 
+ 
+Active Incident Resource Summary 
+GACC PL Incidents Cumulative Acres Crews Engines Helicopters Total Personnel Change in Personnel 
+AICC 1 0 0 0 0 0 0 0 
+NWCC 1 1 720 0 0 0 1 1 
+ONCC 1 0 0 0 0 0 0 0 
+OSCC 1 0 0 0 0 0 0 0 
+NRCC 1 0 0 0 0 0 0 0 
+GBCC 1 0 0 0 0 0 0 0 
+SWCC 1 1 908 1 9 0 50 0 
+RMCC 1 0 0 0 0 0 0 0 
+EACC 1 1 821 0 0 0 2 0 
+SACC 1 4 2,866 2 22 1 103 0 
+Total --- 7 5,315 3 31 1 156 1 
+ 
+Fire Activity and Teams Assigned Totals 
+Initial attack activity:  Light (10 fires) 
+New large incidents: 0 
+Large fires contained: 0 
+Uncontained large fires:  1 
+CIMTs committed: 0 
+NIMOs committed: 0 
+===== PAGE 2 =====
+Southwest Area (PL 1)   
+Fire Activity and Teams Assigned Totals 
+New fires: 1 
+New large incidents: 0 
+Uncontained large fires: 1 
+ 
+Marsh 2, Colorado River District, BLM. Seventeen miles north of Yuma, AZ. Brush and timber. Minimal fire 
+behavior with smoldering and creeping. Road closures in effect. 
+ 
+Incident Name  Unit  Total Acres  Chge in Acres  %  Ctn  Est  Total PPL  Chge in PPL  Crw  Eng  Heli  Strc Lost  $$ CTD  Origin Own  
+Marsh 2 AZ-CRD 908 0 30 Ctn 12/20 50 0 1 9 0 0 115K BLM 
+ 
+===== PAGE 3 =====
+Fires and Acres Yesterday (by Protection): 
+Geographic Area Fires/ Acres BIA BLM FWS NPS ST/OT USFS TOTAL 
+Alaska FIRES 0 0 0 0 0 0 0 
+Alaska ACRES 0 0 0 0 0 0 0 
+Northwest FIRES 0 0 0 0 0 0 0 
+Northwest ACRES 0 0 0 0 0 0 0 
+Northern California FIRES 0 0 0 0 2 0 2 
+Northern California ACRES 0 0 0 0 1 0 1 
+Southern California FIRES 0 0 0 0 4 0 4 
+Southern California ACRES 0 0 0 0 0 0 0 
+Northern Rockies FIRES 0 0 0 0 0 0 0 
+Northern Rockies ACRES 0 0 0 0 0 0 0 
+Great Basin FIRES 0 0 0 0 0 0 0 
+Great Basin ACRES 0 0 0 0 0 0 0 
+Southwest FIRES 0 0 0 0 1 0 1 
+Southwest ACRES 0 0 0 0 1 0 1 
+Rocky Mountain FIRES 0 0 0 0 0 0 0 
+Rocky Mountain ACRES 0 0 0 0 0 0 0 
+Eastern Area FIRES 0 0 0 0 0 0 0 
+Eastern Area ACRES 0 0 0 0 0 0 0 
+Southern Area FIRES 3 0 0 0 0 0 3 
+Southern Area ACRES 110 0 0 0 0 0 110 
+TOTAL FIRES:  3 0 0 0 7 0 10 
+TOTAL ACRES:  110 0 0 0 2 0 112 
+ 
+===== PAGE 4 =====
+Fires and Acres Year-to-Date (by Protection): 
+Geographic Area Fires/ Acres BIA BLM FWS NPS ST/OT USFS TOTAL 
+Alaska FIRES 0 149 0 0 231 41 421 
+Alaska ACRES 0 36,761 0 0 52,184 12 88,957 
+Northwest FIRES 284 316 27 53 2,020 905 3,605 
+Northwest ACRES 310,556 1,978,263 34,141 19,039 566,838 519,617 3,428,454 
+Northern California FIRES 62 18 2 34 2,558 438 3,112 
+Northern California ACRES 7,736 70,418 5 53 20,213 8,380 106,805 
+Southern California FIRES 10 87 5 46 3,636 406 4,190 
+Southern California ACRES 2 9,455 4 25,604 147,162 54,356 236,582 
+Northern Rockies FIRES 323 115 7 4 1,554 602 2,605 
+Northern Rockies ACRES 20,852 9,462 520 6 66,695 115,469 213,003 
+Great Basin FIRES 46 1,182 3 45 1,078 542 2,896 
+Great Basin ACRES 3,172 1,260,291 2 784 282,928 393,409 1,940,586 
+Southwest FIRES 700 224 5 30 820 1,041 2,820 
+Southwest ACRES 3,645 7,331 7,131 806 81,033 113,639 213,584 
+Rocky Mountain FIRES 193 510 17 34 2,114 461 3,329 
+Rocky Mountain ACRES 1,685 35,904 3,964 1,411 1,330,762 211,499 1,585,225 
+Eastern Area FIRES 223 0 33 27 9,993 444 10,720 
+Eastern Area ACRES 1,086 0 345 33 87,596 87,395 176,455 
+Southern Area FIRES 1,216 2 120 142 36,604 889 38,973 
+Southern Area ACRES 88,573 72 52,778 44,951 1,288,042 78,607 1,553,023 
+TOTAL FIRES:  3,057 2,603 219 415 60,608 5,769 72,671 
+TOTAL ACRES:  437,307 3,407,956 98,890 92,687 3,923,451 1,582,382 9,542,674 
+ 
+Ten Year Average Quantity % of Ten Year Average 
+Fires (2016 – 2025 as of today) 57,582 126% 
+Acres (2016 – 2025 as of today) 6,834,363 140% 
+ 
+ 
+Cumulative acres shown in the Active Incident Resource Summary Table may not be reflected in the 
+YTD statistics due to a lag in units completing YTD adjustments in the SIT/209 Application. Otherwise, 
+changes in agency YTD fires and acres reflect more accurate mapping or reporting adjustments. 
+ 
+ 
+ 
+ 
+ 
+===== PAGE 5 =====
+Predictive Services Discussion:  
+ 
+Breezy to strong trade winds are expected across Hawai’i today with areas of low relative humidity for the lee 
+sides creating locally elevated conditions. Breezy trade winds and dry conditions are also expected across 
+Puerto Rico and the U.S. Virgin Islands. A fast-moving Pacific cold front will move through the Northwest and 
+into the northern Rockies with light precipitation, falling as snow above 3,000 to 4,000 feet. Rain will continue 
+along the East Coast, but gradually move offshore with a cold front, with locally heavy rain falling in central and 
+south Florida. Colder air will filter in for the Great Lakes and Appalachians with some lake effect snow showers 
+and rain changing to snow in the Appalachians. Otherwise, dry conditions will continue from California through 
+the Southwest and into the southern Plains. Cold temperatures are expected across Alaska with scattered light 
+snow showers. 
+ 
+National Predictive Services Outlook (7-Day Significant Fire Potential Outlook) 
+ 
+National Weather Service, Storm Prediction Center: Fire Weather Outlook Map and discussion 
+National Weather Service: Fire Weather Hazards Map 
+National Weather Service, Weather Prediction Center: National Forecast Chart and  
+Short Range Forecast Discussion 
+ 
+ 
+6 Minutes for Safety topics can be found here.   
+ 
