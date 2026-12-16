@@ -1,9 +1,9 @@
 {
-  "matched_at": "2026-12-15T11:56:03.451945+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-12-14-extracted.json",
-  "imsr_date": "2026-12-14",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-14.json",
-  "layer_records": 294,
+  "matched_at": "2026-12-16T22:33:38.299614+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-16-extracted.json",
+  "imsr_date": "2026-12-16",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-16.json",
+  "layer_records": 374,
   "extractor_unverified": true,
   "summary": {
     "imsr_incidents": 1,
@@ -13,7 +13,7 @@
     "weak": 0,
     "ambiguous": 0,
     "no_match": 0,
-    "layer_only_count": 293
+    "layer_only_count": 373
   },
   "failure_reasons": {},
   "results": [
@@ -48,6 +48,12 @@
   ],
   "layer_only_sample": [
     {
+      "ufi": "2026-NVWID-020620",
+      "name": "McConnell",
+      "state": "NV",
+      "acres": 33816
+    },
+    {
       "ufi": "2026-CALPF-002475",
       "name": "Plaskett",
       "state": "CA",
@@ -66,34 +72,28 @@
       "acres": 2000
     },
     {
-      "ufi": "2026-TXBRR-000438",
-      "name": "BRR FY27 Bermuda Triangle RX",
-      "state": "TX",
-      "acres": 1297
-    },
-    {
       "ufi": "2026-TXBRR-000444",
       "name": "BRR FY 27 Butterfly RX",
       "state": "TX",
       "acres": 1094
     },
     {
-      "ufi": "2026-TXBBR-000422",
+      "ufi": "2026-TXHGR-000422",
       "name": "BBR FY 27 Hunter RX",
       "state": "TX",
       "acres": 1016
-    },
-    {
-      "ufi": "2026-MTCES-266405",
-      "name": "Roe 2",
-      "state": "MT",
-      "acres": 978
     },
     {
       "ufi": "2026-UTUWF-200860",
       "name": "Cold Springs RX",
       "state": "UT",
       "acres": 904
+    },
+    {
+      "ufi": "2026-MTLNF-260581",
+      "name": "RX D7 Second Skinny Landings",
+      "state": "MT",
+      "acres": 837
     },
     {
       "ufi": "2026-NHWMF-000182",
