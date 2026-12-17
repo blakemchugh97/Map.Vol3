@@ -1,21 +1,23 @@
 {
-  "matched_at": "2026-12-16T07:19:49.027728+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-12-15-extracted.json",
-  "imsr_date": "2026-12-15",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-15.json",
-  "layer_records": 339,
+  "matched_at": "2026-12-17T19:38:15.729158+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-17-extracted.json",
+  "imsr_date": "2026-12-17",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-17.json",
+  "layer_records": 372,
   "extractor_unverified": true,
   "summary": {
-    "imsr_incidents": 1,
-    "match_rate_pct": 100.0,
+    "imsr_incidents": 2,
+    "match_rate_pct": 50.0,
     "exact": 1,
     "strong": 0,
     "weak": 0,
     "ambiguous": 0,
-    "no_match": 0,
-    "layer_only_count": 338
+    "no_match": 1,
+    "layer_only_count": 371
   },
-  "failure_reasons": {},
+  "failure_reasons": {
+    "no name/unit signal in layer": 1
+  },
   "results": [
     {
       "imsr_id": "AZ-CRD/Marsh 2",
@@ -44,6 +46,19 @@
         "lng": -114.45529442914919
       },
       "other_candidates": []
+    },
+    {
+      "imsr_id": "KY-KYS/Rock Springs",
+      "imsr_name": "Rock Springs",
+      "imsr_unit": "KYKYS",
+      "imsr_state": "KY",
+      "imsr_year": "2026",
+      "final": "NO_MATCH",
+      "reason": "no name/unit signal in layer",
+      "score": 0.0,
+      "signals": null,
+      "matched_layer": null,
+      "other_candidates": []
     }
   ],
   "layer_only_sample": [
@@ -66,18 +81,6 @@
       "acres": 2060
     },
     {
-      "ufi": "2026-IDSCF-260197",
-      "name": "Bartlett Creek RX",
-      "state": "ID",
-      "acres": 2000
-    },
-    {
-      "ufi": "2026-TXBRR-000438",
-      "name": "BRR FY27 Bermuda Triangle RX",
-      "state": "TX",
-      "acres": 1297
-    },
-    {
       "ufi": "2026-TXBRR-000444",
       "name": "BRR FY 27 Butterfly RX",
       "state": "TX",
@@ -90,22 +93,34 @@
       "acres": 1016
     },
     {
-      "ufi": "2026-MTCES-266405",
-      "name": "Roe 2",
-      "state": "MT",
-      "acres": 978
-    },
-    {
       "ufi": "2026-UTUWF-200860",
       "name": "Cold Springs RX",
       "state": "UT",
       "acres": 904
     },
     {
+      "ufi": "2026-MTLNF-260581",
+      "name": "RX D7 Second Skinny Landings",
+      "state": "MT",
+      "acres": 837
+    },
+    {
       "ufi": "2026-NHWMF-000182",
       "name": "Wild River",
       "state": "NH",
       "acres": 821
+    },
+    {
+      "ufi": "2026-COSJF-000985",
+      "name": "Swiss Roll",
+      "state": "CO",
+      "acres": 777
+    },
+    {
+      "ufi": "2026-ORBUD-002761",
+      "name": "Ruby Springs RX",
+      "state": "OR",
+      "acres": 747
     }
   ]
 }
