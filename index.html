@@ -39,128 +39,254 @@
 
   <!-- ===== App shell ===== -->
   <div id="app" class="app" hidden>
+    <!-- Keyboard users reach the tools without tabbing through every map control first. -->
+    <nav class="skip-links" aria-label="Skip links">
+      <a class="skip-link" href="#search">Skip to crew search</a>
+      <a class="skip-link" href="#btn-incident">Skip to map tools</a>
+    </nav>
+    <h1 class="sr-only">T2C Dispatch Intelligence: Type 2 crew cost rankings</h1>
 
     <!-- ===================== SIDEBAR ===================== -->
     <aside id="sidebar" class="sidebar" aria-label="Crew browser">
-      <header class="sidebar-header">
+      <header class="sidebar-header brand-bar">
         <div class="brand">
-          <div class="brand-mark">T2C</div>
-          <div class="brand-text">
-            <div class="brand-title">Dispatch Intelligence</div>
-            <div id="brand-sub" class="brand-sub">FY2026 · 880 crews</div>
+          <button type="button" id="btn-start" class="brand-title" title="Guide: what this map answers and where to begin" aria-expanded="false">Dispatch<br>Intelligence</button>
+          <div class="brand-tag">Type 2 crew<br>dispatch map</div>
+        </div>
+        <!-- Contract year: a labelled setting of its own (it swaps the whole field of crews),
+             kept next to the crew count it changes. -->
+        <div class="year-strip">
+          <button type="button" class="tip-term year-label" data-tip="year">Contract year</button>
+          <div id="year-bar" class="year-bar seg-navy" role="group" aria-label="Contract year">
+            <button class="yr-btn" data-year="2025" title="Show the FY2025 field (Y)">FY2025</button>
+            <button class="yr-btn active" data-year="2026" title="Show the FY2026 field (Y)">FY2026</button>
           </div>
+          <span id="brand-sub" class="brand-sub">Loading…</span>
         </div>
       </header>
 
       <div class="sidebar-controls">
         <div class="search-wrap">
-          <span class="search-icon">⌕</span>
-          <input id="search" class="input search-input" type="text"
-                 placeholder="Search ID, company, zone…  ( / )" autocomplete="off" />
-          <button id="search-clear" class="search-clear" title="Clear" hidden>×</button>
+          <span class="search-icon"><svg class="i i-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
+          <input id="search" class="input search-input" type="text" aria-label="Search crews by ID, company, or zone"
+                 placeholder="Search ID, company, zone…" autocomplete="off" />
+          <span class="search-kbd" aria-hidden="true">/</span>
+          <button id="search-clear" class="search-clear" title="Clear" aria-label="Clear search" hidden>×</button>
         </div>
+
+        <!-- Home company: one click to the company the map is run for -->
+        <button id="home-card" class="home-card" type="button" hidden></button>
 
         <!-- Active filter chips (zone filter etc.) -->
         <div id="active-filters" class="active-filters" hidden></div>
 
         <!-- Rate range filter -->
-        <div class="filter-block">
-          <div class="rate-range-row">
-            <span id="rate-lo" class="filter-readout">$51</span>
-            <span class="filter-label">Rate Range</span>
-            <span id="rate-hi" class="filter-readout">$68</span>
+        <div class="filter-block rate-block">
+          <div class="rf-head">
+            <button type="button" class="tip-term filter-label" data-tip="rate">Hourly rate</button>
+            <span id="rf-median" class="rf-median"></span>
+            <span class="rf-range"><span id="rate-lo" class="filter-readout">—</span><span class="rf-dash">–</span><span id="rate-hi" class="filter-readout">—</span></span>
           </div>
+          <!-- crews per $1 of rate, tier-coloured; bars outside the selected range fade -->
+          <div id="rate-hist" class="rate-hist" aria-hidden="true"></div>
           <div class="dual-slider">
-            <input id="rate-min" class="range" type="range" min="51" max="68" step="0.5" value="51" />
-            <input id="rate-max" class="range" type="range" min="51" max="68" step="0.5" value="68" />
+            <input id="rate-min" class="range" type="range" min="51" max="68" step="0.01" value="51" aria-label="Minimum hourly rate" />
+            <input id="rate-max" class="range" type="range" min="51" max="68" step="0.01" value="68" aria-label="Maximum hourly rate" />
           </div>
-        </div>
+          <div id="rf-axis" class="rf-axis" aria-hidden="true"></div>
 
-        <!-- Cluster radius -->
-        <div class="filter-block">
-          <div class="filter-label-row">
-            <span class="filter-label">Cluster radius</span>
-            <span id="cluster-readout" class="filter-readout">0px</span>
+          <!-- Tier chips: the colour key for the bars above AND for the map dots, and a
+               one-click tier filter. Kept in the same card as the chart they explain. -->
+          <div class="filter-label-row tier-head">
+            <span class="filter-label">Rate tiers · colors <button type="button" class="info-dot" data-info="tiers" aria-label="About the rate tiers" aria-expanded="false">i</button></span>
+            <span class="filter-hint">click to filter</span>
           </div>
-          <input id="cluster-radius" class="range" type="range" min="0" max="120" step="5" value="0" />
-        </div>
-
-        <!-- Stat chips -->
-        <div id="stat-chips" class="stat-chips">
-          <button class="chip chip-green"  data-tier="green"  title="Under $59.50"><span class="chip-dot"></span><span class="chip-body"><span class="chip-n" id="chip-green">0</span><span class="chip-range" id="chip-range-green"></span></span></button>
-          <button class="chip chip-yellow" data-tier="yellow" title="$59.50 – $61"><span class="chip-dot"></span><span class="chip-body"><span class="chip-n" id="chip-yellow">0</span><span class="chip-range" id="chip-range-yellow"></span></span></button>
-          <button class="chip chip-orange" data-tier="orange" title="$61 – $63"><span class="chip-dot"></span><span class="chip-body"><span class="chip-n" id="chip-orange">0</span><span class="chip-range" id="chip-range-orange"></span></span></button>
-          <button class="chip chip-red"    data-tier="red"    title="$63+"><span class="chip-dot"></span><span class="chip-body"><span class="chip-n" id="chip-red">0</span><span class="chip-range" id="chip-range-red"></span></span></button>
+          <div id="stat-chips" class="stat-chips" role="group" aria-label="Rate tiers — click a tier to filter the list and map">
+            <button class="chip chip-green"  data-tier="green"><span class="chip-dot"></span><span class="chip-body"><span class="chip-n" id="chip-green">0</span><span class="chip-range" id="chip-range-green"></span></span></button>
+            <button class="chip chip-yellow" data-tier="yellow"><span class="chip-dot"></span><span class="chip-body"><span class="chip-n" id="chip-yellow">0</span><span class="chip-range" id="chip-range-yellow"></span></span></button>
+            <button class="chip chip-orange" data-tier="orange"><span class="chip-dot"></span><span class="chip-body"><span class="chip-n" id="chip-orange">0</span><span class="chip-range" id="chip-range-orange"></span></span></button>
+            <button class="chip chip-red"    data-tier="red"><span class="chip-dot"></span><span class="chip-body"><span class="chip-n" id="chip-red">0</span><span class="chip-range" id="chip-range-red"></span></span></button>
+          </div>
         </div>
       </div>
 
       <!-- Crew list -->
       <div class="crew-list-head">
-        <span id="crew-count" class="crew-count">802 crews</span>
-        <span class="crew-sort">by rate ↑</span>
+        <span class="crew-count-wrap">
+          <span id="crew-count" class="crew-count">—</span>
+          <button id="filters-reset" class="link-btn" type="button" hidden title="Clear search, rate range, tier and zone filters">Reset</button>
+        </span>
+        <label class="crew-sort">
+          <span class="sr-only">Sort the crew list</span>
+          <select id="crew-sort" class="crew-sort-select" title="Sort the crew list (display only — ranks are unchanged)">
+            <option value="rate">Rate: low → high</option>
+            <option value="rate_desc">Rate: high → low</option>
+            <option value="id">Crew ID</option>
+            <option value="company">Company A → Z</option>
+          </select>
+        </label>
       </div>
-      <div id="crew-list" class="crew-list" role="list"></div>
+      <div id="crew-list" class="crew-list" role="listbox" aria-label="Crews — arrow keys to move, Enter to open"></div>
+
+      <!-- Map display option (not a filter): kept out of the filter stack above -->
+      <div class="sidebar-foot">
+        <span class="filter-label" title="Merge map dots that sit close together into one numbered bubble">Group nearby dots</span>
+        <input id="cluster-radius" class="range" type="range" min="0" max="120" step="5" value="0" aria-label="Marker cluster radius in pixels" />
+        <span id="cluster-readout" class="filter-readout">off</span>
+      </div>
     </aside>
 
-    <!-- Sidebar collapse toggle -->
-    <button id="sidebar-toggle" class="sidebar-toggle" title="Collapse sidebar">◀</button>
+    <!-- Scrim behind the crew drawer (narrow screens only) -->
+    <div id="sidebar-scrim" class="sidebar-scrim" hidden></div>
 
-    <!-- Floating mini-legend (visible when sidebar collapsed) -->
-    <div id="mini-chips" class="mini-chips" hidden></div>
+    <!-- Sidebar collapse toggle -->
+    <button id="sidebar-toggle" class="sidebar-toggle" title="Collapse sidebar" aria-label="Collapse sidebar"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+
 
     <!-- ===================== MAP ===================== -->
     <main class="map-wrap">
       <div id="map" class="map"></div>
 
-      <!-- PL bar (top-left) -->
+      <!-- Left column: field settings (top) + panel dock (bottom). A flex column, so the
+           dock always gets exactly the height the settings card leaves free. -->
+      <div class="left-col">
+      <!-- Field settings card: PL, filter intensity, contract year, thinning mode -->
       <div id="pl-bar" class="pl-bar">
-        <div class="pl-title">Preparedness Level</div>
-        <div class="pl-seg" role="tablist">
-          <button class="pl-btn active" data-pl="none">None</button>
-          <button class="pl-btn" data-pl="PL2">PL2</button>
-          <button class="pl-btn" data-pl="PL3">PL3</button>
-          <button class="pl-btn" data-pl="PL4">PL4</button>
-          <button class="pl-btn" data-pl="PL5">PL5</button>
+        <button id="pl-toggle" class="pl-summary" type="button" aria-expanded="true" aria-controls="pl-body" title="Show or hide the availability assumption (which crews are treated as busy elsewhere)">
+          <span class="pl-summary-label">Available</span>
+          <span id="pl-summary-text" class="pl-summary-text">—</span>
+          <svg class="i i-sm pl-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div id="pl-body" class="pl-body">
+        <div class="pl-title"><button type="button" class="tip-term" data-tip="pl">Availability assumption</button> <span class="pl-scope" title="One national share applied everywhere. Not calibrated to dispatch data, and not a contract rule.">stress test · national</span></div>
+        <div class="pl-seg pl-seg-rich">
+          <button class="pl-btn active" data-pl="none"><span class="pl-k">None</span><span class="pl-pct" data-pl-pct="none"></span></button>
+          <button class="pl-btn" data-pl="PL2"><span class="pl-k">PL2</span><span class="pl-pct" data-pl-pct="PL2"></span></button>
+          <button class="pl-btn" data-pl="PL3"><span class="pl-k">PL3</span><span class="pl-pct" data-pl-pct="PL3"></span></button>
+          <button class="pl-btn" data-pl="PL4"><span class="pl-k">PL4</span><span class="pl-pct" data-pl-pct="PL4"></span></button>
+          <button class="pl-btn" data-pl="PL5"><span class="pl-k">PL5</span><span class="pl-pct" data-pl-pct="PL5"></span></button>
+        </div>
+        <!-- what the setting does to the field, in crews -->
+        <div class="pl-field" id="pl-field">
+          <div class="pl-meter" aria-hidden="true"><i id="pl-meter-fill"></i></div>
+          <div class="pl-field-row"><span><b id="pl-field-n">—</b> of <span id="pl-field-total">—</span> crews</span><span id="pl-field-out" class="pl-field-out"></span></div>
         </div>
         <div id="pl-desc" class="pl-desc">All competitors included</div>
 
         <!-- Custom fine-tune slider: filtering intensity WITHIN the chosen PL -->
         <div class="pl-slider-block">
           <div class="pl-slider-row">
-            <span class="pl-slider-label">Filter intensity</span>
+            <button type="button" class="tip-term pl-slider-label" data-tip="intensity">Extra tightening</button>
             <span id="pl-slider-readout" class="filter-readout">100% kept · nominal</span>
           </div>
-          <input id="pl-slider" class="range pl-slider" type="range" min="0" max="100" step="1" value="0" />
+          <input id="pl-slider" class="range pl-slider" type="range" min="0" max="100" step="1" value="0" aria-label="Extra tightening on top of the chosen scenario (what-if)" />
           <div class="pl-slider-ends"><span>nominal</span><span>heavier</span></div>
         </div>
 
-        <!-- Year toggle: FY2025 / FY2026 (FY2026 default), under the PL controls. -->
-        <div id="year-bar" class="year-bar" aria-label="Contract year">
-          <div class="pl-title">Contract Year</div>
-          <div class="pl-seg" role="tablist">
-            <button class="yr-btn" data-year="2025" title="Show FY2025 field (Y)">FY2025</button>
-            <button class="yr-btn active" data-year="2026" title="Show FY2026 field (Y)">FY2026</button>
+        </div><!-- /#pl-body -->
+      </div>
+      <!-- One-time pointer to the Guide (2026-12-18): the Guide no longer opens by itself. -->
+      <div id="guide-hint" class="guide-hint" hidden>
+        <button type="button" id="guide-hint-open" class="guide-hint-open">New here? <b>Open the guide</b></button>
+        <button type="button" id="guide-hint-x" class="guide-hint-x" title="Dismiss" aria-label="Dismiss the guide pointer">×</button>
+      </div>
+      <!-- Workspace: ONE panel shows at a time; the tab row (only there when two or more are
+           open) switches between them. Panels keep their own ids, headers and close buttons. -->
+      <div id="panel-dock" class="panel-dock">
+        <div id="dock-bar" class="dock-bar" hidden>
+          <div id="dock-tabs" class="dock-tabs" role="tablist" aria-label="Open panels" hidden></div>
+          <div id="dock-size" class="dock-size" role="radiogroup" aria-label="Panel size">
+            <button type="button" role="radio" data-size="compact" aria-checked="false" title="Compact panel">S</button>
+            <button type="button" role="radio" data-size="standard" aria-checked="true" title="Standard panel">M</button>
+            <button type="button" role="radio" data-size="expanded" aria-checked="false" title="Expanded panel">L</button>
           </div>
         </div>
-      </div>
+        <section id="start-panel" class="float-panel start-panel" aria-labelledby="start-title" hidden></section>
+        <section id="detail-panel" class="float-panel" hidden></section>
+        <section id="company-panel" class="float-panel company-panel" hidden></section>
+        <section id="incident-panel" class="float-panel incident-panel" hidden></section>
+        <section id="hypo-panel" class="float-panel hypo-panel" hidden></section>
+        <section id="coverage-panel" class="float-panel coverage-panel" hidden></section>
+        <section id="ddp-panel" class="float-panel ddp-panel" hidden></section>
+        <!-- Planning workspace: one dedicated panel hosts the subject picker, scenario,
+             tool switcher, inputs, and results (replaces the 3 hypo-embedded panels). -->
+        <section id="planner-panel" class="float-panel planner-panel" hidden></section>
 
-      <!-- Top-right action stack -->
-      <div class="action-stack">
-        <button id="btn-incident" class="btn btn-gold action-btn" title="Drop incident pin (I)">⊕ Drop Incident</button>
-        <div class="tool-group">
-          <button id="btn-planner" class="btn action-btn hypo-btn" title="Planning workspace (P)">⌘ Planner</button>
-          <button id="btn-hypo" class="btn action-btn hypo-btn" title="Hypothetical DDL tool (H)">⚲ Hypo DDL</button>
-          <button id="btn-wildfire" class="btn action-btn fire-btn" title="Toggle wildfire incidents — current + last 24h (W)">🔥 Wildfires</button>
-          <button id="btn-watches" class="btn action-btn alert-btn" title="Toggle NWS weather watches &amp; warnings (A)">⚠ Alerts</button>
+        <!-- Cross-year compare mode (read-only diff; never feeds the dispatch engine) -->
+        <section id="compare-panel" class="float-panel compare-panel" hidden></section>
+
+        <!-- Competitor dossier: read-only join of existing run snapshots by
+             competitor id (radius-sim threats, cushion tally, sweep crossings). -->
+        <section id="dossier-panel" class="float-panel dossier-panel" hidden></section>
+      </div>
+        <!-- Local rates distribution (third pass): bottom-left while that overlay is on -->
+        <div id="desert-bar" class="desert-bar" hidden></div>
+      </div><!-- /.left-col -->
+
+      <!-- Right column: toolbar (top) … legend / map key (bottom). A flex column, so the
+           legend shrinks instead of running up into the toolbar on short screens. -->
+      <div class="right-col">
+      <div class="action-stack" id="action-stack">
+        <div class="stack-top">
+          <button id="btn-incident" data-toggle class="btn btn-gold action-btn" title="Drop an incident pin and rank every available crew by its ranking cost to that point (I)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="22" x2="18" y1="12" y2="12"/><line x1="6" x2="2" y1="12" y2="12"/><line x1="12" x2="12" y1="6" y2="2"/><line x1="12" x2="12" y1="22" y2="18"/></svg>Drop Incident</button>
+          <button id="btn-tools" class="btn action-btn tools-toggle" type="button" aria-expanded="false" aria-controls="tool-groups" title="Show or hide the tools and layers menu"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></svg>Tools</button>
         </div>
-        <div class="overlay-group">
-          <button id="btn-zones"    class="btn action-btn overlay-btn" title="Zone overlay (Z)">▦ Zones</button>
-          <button id="btn-moat"     class="btn action-btn overlay-btn" title="Moat overlay (M)" disabled>◈ Moat</button>
-          <button id="btn-coverage" class="btn action-btn overlay-btn" title="Company coverage (C)">⧉ Coverage</button>
-          <button id="btn-desert"   class="btn action-btn overlay-btn" title="Rate desert (D)">≋ Desert</button>
-          <button id="btn-compare"  class="btn action-btn overlay-btn compare-btn" title="Compare FY2025 vs FY2026 — read-only (X)">⇄ Compare</button>
+
+        <!-- Incident card: opens directly under the Drop Incident button it belongs to -->
+        <div id="incident-controls" class="incident-controls" hidden>
+          <div class="ic-row">
+            <span class="ic-title"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="22" x2="18" y1="12" y2="12"/><line x1="6" x2="2" y1="12" y2="12"/><line x1="12" x2="12" y1="6" y2="2"/><line x1="12" x2="12" y1="22" y2="18"/></svg>Incident</span>
+            <span id="ic-coords" class="ic-coords">no pin yet</span>
+          </div>
+          <div id="ic-hint" class="ic-hint" hidden></div>
+          <!-- Filters and actions for a PLACED incident (2026-12-18). This box is moved into the
+               Incident ranking panel, above the list it filters, once a pin is down; it is parked
+               here (hidden) while there is no ranking. One set of controls, wired once. -->
+          <div id="ic-box" class="ic-box" hidden>
+            <div class="ic-row ic-filters">
+              <span class="ic-label" title="Hide crews that cannot mobilize within this many hours (travel at 50 mph + 3 h). Hides rows only — ranks never change.">Max mob time</span>
+              <div class="seg seg-sm" id="time-filter">
+                <button class="seg-btn active" data-hr="">No limit</button>
+                <button class="seg-btn" data-hr="6">6h</button>
+                <button class="seg-btn" data-hr="12">12h</button>
+                <button class="seg-btn" data-hr="24">24h</button>
+              </div>
+            </div>
+            <div class="ic-row ic-filters">
+              <span class="ic-label" title="Draw a reference ring around the incident. Visual only — it does not filter or re-rank.">Ring</span>
+              <input id="incident-radius" class="range range-sm" type="range" min="0" max="2000" step="25" value="0" aria-label="Reference ring radius around the incident, in miles" />
+              <span id="incident-radius-readout" class="filter-readout">off</span>
+            </div>
+            <div class="ic-row ic-actions">
+              <button id="ic-move" class="btn btn-sm" type="button" data-toggle title="Click, then click the map to move the pin (you can also drag the pin)">Move pin</button>
+              <button id="ic-clear" class="btn btn-sm" type="button" title="Clear the incident and show all crews again (Esc)">Clear incident</button>
+            </div>
+          </div>
         </div>
-        <!-- Zone view mode — shown while the Zones overlay is on. Defaults to GACC. -->
+
+        <div id="tool-groups" class="tool-groups">
+        <div class="tool-group" role="group" aria-label="Analysis tools">
+          <span class="group-label" aria-hidden="true">Analyze</span>
+          <button id="btn-planner" data-toggle class="btn action-btn hypo-btn" title="Planner (P)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>Planner</button>
+          <button id="btn-hypo" data-toggle class="btn action-btn hypo-btn" title="Place a test crew (H)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><line x1="12" y1="7" x2="12" y2="13"/><line x1="9" y1="10" x2="15" y2="10"/></svg>Test crew</button>
+        </div>
+        <div class="overlay-group" role="group" aria-label="Analysis overlays — one at a time">
+          <span class="group-label" aria-hidden="true" title="Analysis overlays computed from the crew field — one at a time">Overlays</span>
+          <button id="btn-moat"    data-toggle class="btn action-btn overlay-btn" title="Crew coverage: where the selected crew ranks top-20 (M)" aria-disabled="true"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>Crew coverage</button>
+          <button id="btn-coverage" data-toggle class="btn action-btn overlay-btn" title="Company coverage (C)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></svg>Coverage</button>
+          <button id="btn-desert"   data-toggle class="btn action-btn overlay-btn" title="Local rates (D)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6c.6.5 1.2 1 2.5 1C7 7 7 5 9.5 5c2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 12c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 18c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/></svg>Local rates</button>
+          <span class="group-sep" aria-hidden="true"></span>
+          <button id="btn-compare"  data-toggle class="btn action-btn overlay-btn compare-btn" title="Compare FY2025 and FY2026 (X)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg>Compare</button>
+        </div>
+        <!-- Map layers: boundaries and live feeds. Reference information drawn on the map; none
+             of it enters a ranking. Each one shows its own small options row while it is on. -->
+        <div class="layer-group" role="group" aria-label="Map layers — boundaries and live feeds">
+          <span class="group-label" aria-hidden="true" title="Map layers — zone boundaries and live feeds. Informational: they never affect a ranking">Layers</span>
+          <button id="btn-zones"    data-toggle class="btn action-btn overlay-btn" title="Zones (Z)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/></svg>Zones</button>
+          <button id="btn-wildfire" data-toggle class="btn action-btn fire-btn" title="Live wildfire incidents — current + last 24h; click a fire to rank crews for it (W)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>Wildfires</button>
+          <button id="btn-watches" data-toggle class="btn action-btn alert-btn" title="Live NWS weather watches &amp; warnings (A)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>Alerts</button>
+        </div>
+        <!-- Zone view mode — shown while Zones is on. Defaults to GACC. -->
         <div id="zone-mode" class="zone-mode" hidden aria-label="Zone view mode">
           <span class="zm-label">Zone view</span>
           <div class="seg zm-seg">
@@ -168,10 +294,12 @@
             <button class="seg-btn" data-zmode="dispatch">Dispatch centers</button>
           </div>
         </div>
-        <div class="util-group">
-          <button id="btn-fire-filters" class="btn action-btn fire-filter-btn" title="Filter wildfire incidents (F)">⛯ Filters<span id="ff-badge" class="ff-badge" hidden>0</span></button>
-          <button id="btn-theme" class="btn action-btn util-btn" title="Toggle theme (T)">☀</button>
-          <button id="btn-help"  class="btn action-btn util-btn" title="Glossary &amp; help (?)">?</button>
+        <!-- Wildfire options — shown while Wildfires is on (the filters used to be a separate
+             toolbar button that could be opened with the layer off). -->
+        <div id="fire-sub" class="fire-sub" hidden aria-label="Wildfire options">
+          <span class="wa-label">Wildfires</span>
+          <button id="btn-fire-filters" data-toggle class="btn btn-sm fire-filter-btn" title="Filter the wildfires shown: name, type, cause, size, state… (F)"><svg class="i i-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>Filters<span id="ff-badge" class="ff-badge" hidden>0</span></button>
+          <span class="fire-sub-hint">Click a fire to rank crews for it</span>
         </div>
         <!-- Weather-alert type filter — shown while Alerts is on; buttons built
              from WATCHES_CONFIG.categories in ui.js -->
@@ -179,39 +307,41 @@
           <span class="wa-label">Alert type</span>
           <div id="wa-cats" class="seg wa-seg"></div>
         </div>
+        <div class="util-group">
+          <button id="btn-theme" class="btn action-btn util-btn" title="Toggle theme (T)" aria-label="Toggle light or dark theme"><svg class="i i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg><svg class="i i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></button>
+          <button id="btn-guide" class="btn action-btn util-btn guide-btn" type="button" aria-expanded="false" title="Guide: the questions this map answers, each opening the tool for it (G)">Guide</button>
+          <button id="btn-help"  class="btn action-btn util-btn" title="Help — quick start, glossary &amp; methodology (?)" aria-label="Open help"><b>?</b></button>
+        </div>
+        </div><!-- /#tool-groups -->
       </div>
 
       <!-- Overlay compute progress -->
       <div id="overlay-progress" class="overlay-progress" hidden>
         <div class="op-spinner"></div>
-        <span id="op-label">Computing…</span>
+        <span id="op-label" role="status" aria-live="polite">Computing…</span>
+        <button type="button" id="op-cancel" class="op-cancel" title="Stop this calculation">Cancel</button>
       </div>
 
-      <!-- Incident control bar (shown in incident mode) -->
-      <div id="incident-controls" class="incident-controls" hidden>
-        <div class="ic-row">
-          <span class="ic-title">◎ Incident</span>
-          <span id="ic-coords" class="ic-coords">click map to drop pin</span>
-          <button id="ic-clear" class="btn btn-sm" title="Clear incident (Esc)">Clear</button>
-        </div>
-        <div class="ic-row ic-filters">
-          <span class="ic-label">Max mob time</span>
-          <div class="seg seg-sm" id="time-filter">
-            <button class="seg-btn active" data-hr="">No limit</button>
-            <button class="seg-btn" data-hr="6">6h</button>
-            <button class="seg-btn" data-hr="12">12h</button>
-            <button class="seg-btn" data-hr="24">24h</button>
-          </div>
-        </div>
-        <div class="ic-row ic-filters">
-          <span class="ic-label">Radius</span>
-          <input id="incident-radius" class="range range-sm" type="range" min="0" max="2000" step="25" value="0" />
-          <span id="incident-radius-readout" class="filter-readout">off</span>
-        </div>
+      <!-- Short status messages (also announced to screen readers) -->
+      <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+
+      <!-- "The map is not showing every crew, and why." Its own box above whichever legend is
+           up — it used to sit inside the map key, which every overlay legend replaces, so it
+           vanished in exactly the case it was needed (an incident under the Desert overlay). -->
+      <div id="map-key-note" class="view-note" hidden role="status">
+        <span id="view-note-text"></span>
+        <button id="view-note-act" class="btn btn-sm" type="button" hidden></button>
       </div>
 
-      <!-- Overlay legend (bottom-right) — shown only when moat/desert is active -->
+      <!-- Overlay legend — shown while an analytic overlay is active -->
       <div id="legend" class="legend" hidden></div>
+      <!-- Map key — the default legend, shown whenever no overlay legend is up -->
+      <details id="map-key" class="legend map-key" open>
+        <summary class="legend-title" title="Each dot is a crew home base, coloured by hourly rate (not by rank). One dot can hold several crews.">Map key · hourly rate</summary>
+        <div id="map-key-tiers" class="map-key-tiers"></div>
+        <div id="map-key-home" class="map-key-home" hidden></div>
+      </details>
+      </div><!-- /.right-col -->
 
       <!-- ===== Wildfire filter drawer (right edge) =====
            Server-side ArcGIS WHERE-clause filters for the 🔥 wildfire layer.
@@ -219,10 +349,10 @@
            action stack slides left while this is open so both stay usable. -->
       <aside id="fire-filters" class="fire-filters" hidden aria-label="Wildfire filters">
         <header class="ff-head">
-          <div class="ff-title">🔥 Wildfire Filters</div>
+          <div class="ff-title"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>Wildfire Filters</div>
           <div class="ff-head-btns">
             <button id="ff-reset" class="ff-reset" hidden>Reset all</button>
-            <button id="ff-close" class="ff-close" title="Close (F / Esc)">×</button>
+            <button id="ff-close" class="ff-close" title="Close (F / Esc)" aria-label="Close wildfire filters">×</button>
           </div>
         </header>
 
@@ -232,7 +362,7 @@
             <label class="ff-label" for="ff-name">Search by name</label>
             <div class="ff-search">
               <input id="ff-name" class="input" type="text" placeholder="Fire name…" autocomplete="off" />
-              <button id="ff-name-clear" class="ff-name-clear" title="Clear" hidden>×</button>
+              <button id="ff-name-clear" class="ff-name-clear" title="Clear" aria-label="Clear fire name search" hidden>×</button>
             </div>
           </div>
 
@@ -248,7 +378,7 @@
           <div class="ff-block">
             <div class="ff-label">Fire cause</div>
             <label class="ff-check"><input type="checkbox" class="ff-cause" data-cause="Human" checked><span>Human</span></label>
-            <label class="ff-check"><input type="checkbox" class="ff-cause" data-cause="Lightning" checked><span>Lightning</span></label>
+            <label class="ff-check"><input type="checkbox" class="ff-cause" data-cause="Lightning" checked><span>Lightning (natural)</span></label>
             <label class="ff-check"><input type="checkbox" class="ff-cause" data-cause="Undetermined" checked><span>Undetermined</span></label>
           </div>
 
@@ -273,7 +403,7 @@
               <span class="ff-label">Minimum size</span>
               <span id="ff-acres-readout" class="filter-readout">show all</span>
             </div>
-            <input id="ff-acres" class="range" type="range" min="0" max="100" step="1" value="26" />
+            <input id="ff-acres" class="range" type="range" min="0" max="100" step="1" value="26" aria-label="Minimum fire size in acres" />
           </div>
 
           <!-- 7. States -->
@@ -300,30 +430,16 @@
         </footer>
       </aside>
 
-      <!-- Floating panel dock (bottom-left, stacks without overlap) -->
-      <div id="panel-dock" class="panel-dock">
-        <section id="detail-panel" class="float-panel" hidden></section>
-        <section id="incident-panel" class="float-panel incident-panel" hidden></section>
-        <section id="hypo-panel" class="float-panel hypo-panel" hidden></section>
-        <section id="coverage-panel" class="float-panel coverage-panel" hidden></section>
-        <section id="ddp-panel" class="float-panel ddp-panel" hidden></section>
-        <!-- Planning workspace: one dedicated panel hosts the subject picker, scenario,
-             tool switcher, inputs, and results (replaces the 3 hypo-embedded panels). -->
-        <section id="planner-panel" class="float-panel planner-panel" hidden></section>
-
-        <!-- Cross-year compare mode (read-only diff; never feeds the dispatch engine) -->
-        <section id="compare-panel" class="float-panel compare-panel" hidden></section>
-      </div>
     </main>
   </div>
 
   <!-- ===================== GLOSSARY MODAL ===================== -->
   <div id="glossary" class="modal" hidden>
     <div class="modal-backdrop" data-close="glossary"></div>
-    <div class="modal-card">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="glossary-title" tabindex="-1">
       <header class="modal-head">
-        <h2>Glossary &amp; Methodology</h2>
-        <button class="modal-close" data-close="glossary" title="Close (Esc)">×</button>
+        <h2 id="glossary-title">Help — quick start, glossary &amp; methodology</h2>
+        <button class="modal-close" data-close="glossary" title="Close (Esc)" aria-label="Close help">×</button>
       </header>
       <div class="modal-body" id="glossary-body"><!-- filled by ui.js --></div>
     </div>
@@ -362,10 +478,11 @@
         window.addEventListener('load', function () {
           setTimeout(function () {
             var app = document.getElementById('app'), es = document.getElementById('error-screen');
-            if (app && app.hidden && es && es.hidden) {
+            if (!window.__t2cBooted && app && app.hidden && es && es.hidden) {
               showServeError('Still loading…',
-                'The app did not finish booting. Make sure you are serving over HTTP ' +
-                '(<code>python3 -m http.server</code>) and that <code>crews.json</code> sits next to <code>index.html</code>.', true);
+                'This is taking longer than usual. On a slow connection it will finish by itself and this message will disappear. ' +
+                'If it never does: check your internet connection (the map library loads from unpkg.com), make sure you are serving over HTTP ' +
+                '(<code>python3 -m http.server</code>), and that <code>crews.json</code> sits next to <code>index.html</code>.', true);
             }
           }, 8000);
         });
