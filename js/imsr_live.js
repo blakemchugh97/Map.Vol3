@@ -31,6 +31,7 @@ export const IMSR_LIVE = {
 };
 
 let _data = null;
+let _loadError = null;     // why the file did not load (shown to the user, not only the console)
 
 /* Every value from the data file that reaches innerHTML goes through this. The file is
    built from a public PDF and a public incident layer — an incident or region name with
@@ -55,10 +56,16 @@ export async function loadImsrLive() {
     // be shown honestly (no report date, no staleness check).
     if (!d || typeof d !== 'object' || Array.isArray(d) || !d.meta || typeof d.meta.source_date !== 'string') throw new Error('bad shape');
     _data = d;
+    _loadError = null;
     return true;
   } catch (err) {
-    console.warn('[imsr-live] disabled — could not load data:', err && err.name === 'AbortError' ? `no answer in ${IMSR_LIVE.loadTimeoutMs} ms` : err.message);
+    const why = err && err.name === 'AbortError' ? `no answer in ${IMSR_LIVE.loadTimeoutMs} ms`
+      : err && /HTTP 404/.test(err.message) ? 'file not found'
+      : err && err.message === 'bad shape' ? 'file has no dated report'
+      : err instanceof SyntaxError ? 'file is not valid JSON' : (err && err.message) || 'unknown error';
+    console.warn('[imsr-live] disabled — could not load data:', why);
     _data = null;                 // fail safe: stay inert
+    _loadError = why;
     return false;
   } finally {
     if (timer) clearTimeout(timer);
@@ -66,6 +73,8 @@ export async function loadImsrLive() {
 }
 
 export function isReady() { return !!(IMSR_LIVE.enabled && _data); }
+/* Why the live file is not in use, in words, or null when it loaded (or the feature is off). */
+export function loadError() { return IMSR_LIVE.enabled && !_data ? (_loadError || 'not loaded') : null; }
 export function reportDate() { return isReady() && _data.meta ? (_data.meta.source_date || null) : null; }
 // Calendar days between the report's date and TODAY ON THIS COMPUTER (null if unknown).
 // The report date is a calendar date, not an instant, so it is compared with the local
@@ -76,14 +85,18 @@ export function reportAgeDays(now = new Date()) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(reportDate() || '');
   if (!m) return null;
   const then = Date.UTC(+m[1], +m[2] - 1, +m[3]);
+  // A date that does not exist (2026-11-31 rolls over to Dec 1) is treated as undated.
+  const back = new Date(then);
+  if (back.getUTCFullYear() !== +m[1] || back.getUTCMonth() !== +m[2] - 1 || back.getUTCDate() !== +m[3]) return null;
   const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
   return isFinite(then) ? Math.round((today - then) / 86400000) : null;
 }
-export function isStale() {
+export function isStale(now = new Date()) {
   if (!isReady()) return false;
-  const age = reportAgeDays();
+  const age = reportAgeDays(now);
   // Unknown age (missing / unparseable source_date) counts as stale: fail SAFE, not open.
-  return age == null || age > IMSR_LIVE.staleAfterDays;
+  // So does a report dated in the FUTURE (age < 0): a wrong date must not read as current.
+  return age == null || age < 0 || age > IMSR_LIVE.staleAfterDays;
 }
 
 /* ---------------- (A) GAC preparedness level ---------------- */
@@ -100,13 +113,16 @@ export function plFillStyle(gacc) {
   // zone style (navy fill, #3b82f6 outline — the PL1 legend color) made "no data" regions
   // read as PL1 next to genuinely PL1 ones.
   if (!pl) return isReady() ? { fillColor: IMSR_LIVE.noDataColor, fillOpacity: 0.12, color: IMSR_LIVE.noDataColor, dashArray: '3 4' } : null;
+  // A stale report is drawn faint and dashed (2026-11-30): a 16-day-old level painted at full
+  // strength looked like today's. The legend and popups say how old it is.
+  if (isStale()) return { fillColor: plColor(pl), fillOpacity: IMSR_LIVE.plFillOpacity * 0.35, dashArray: '4 4' };
   return { fillColor: plColor(pl), fillOpacity: IMSR_LIVE.plFillOpacity };
 }
 // " · 20d old" when the report is stale (or " · undated"), else ''. For popups / debug blocks.
 export function staleSuffix() {
   if (!isStale()) return '';
   const age = reportAgeDays();
-  return age == null ? ' · undated' : ` · ${age}d old`;
+  return age == null ? ' · undated' : age < 0 ? ' · dated in the future' : ` · ${age}d old`;
 }
 export function plLegendHtml() {
   if (!isReady()) return '';
@@ -115,7 +131,7 @@ export function plLegendHtml() {
   // Safeguard: make stale data obvious instead of silently showing an old date.
   const age = reportAgeDays();
   const stale = isStale()
-    ? ` <span class="imsr-leg-stale" title="${age == null ? 'The IMSR file has no usable report date' : `IMSR data is ${age} days old`} — this copy has no newer report. Either none was published (NICC reports less often outside fire season) or the daily refresh has not reached this copy (git pull, or check the GitHub Action)">· ${age == null ? 'undated' : age + 'd old'}</span>`
+    ? ` <span class="imsr-leg-stale" title="${age == null ? 'The IMSR file has no usable report date' : age < 0 ? 'The IMSR report date is in the future — check the file' : `IMSR data is ${age} days old`} — this copy has no newer report. Either none was published (NICC reports less often outside fire season) or the daily refresh has not reached this copy (git pull, or check the GitHub Action). Colors are drawn faint while the data is out of date.">· OUT OF DATE (${age == null ? 'undated' : age < 0 ? 'future date' : age + ' days old'})</span>`
     : '';
   const noData = `<span class="imsr-leg-item"><span class="imsr-leg-sw" style="background:${IMSR_LIVE.noDataColor};opacity:.6"></span>no data</span>`;
   return `<div class="imsr-pl-legend"><span class="imsr-leg-title">IMSR PL · ${escH(reportDate() || '')} (review)${stale}</span>${items}${noData}</div>`;

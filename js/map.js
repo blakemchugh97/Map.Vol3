@@ -42,7 +42,8 @@ let coverageHighlight = null, coverageHighlightRenderer = null; // hovered-crew 
 // never collide (cross-year bleed). Both years' cells coexist, so flipping years
 // stays fast.
 const moatCache = {};        // `${year}|${crewId}|${plKey}|${plSlider}` -> cells
-const desertCache = {};      // `${year}|${plKey}|${plSlider}` -> cells
+const desertCache = {};
+let lastDesertCells = null;   // the cells now on the map (third pass: read by the Local rates bar)      // `${year}|${plKey}|${plSlider}` -> cells
 const coverageCache = {};    // `${year}|${crewId}|${plKey}|${plSlider}|${sig}` -> footprint cells
 
 /* ---------- helpers ---------- */
@@ -103,7 +104,10 @@ export function initMap(h) {
   // the cell's tooltip instead of the site's, and no longer clickable. An SVG pane only
   // catches the pointer on the dots themselves, so the cells beneath stay hoverable.
   const sitePane = map.createPane('plannerSites');
-  sitePane.style.zIndex = 460;
+  // Third pass: above the crew dots (marker pane 600) and below tooltips (650). The sites ARE
+  // crew bases, so at 460 the finder's dots sat under the crew markers and could not be seen.
+  // They are drawn as hollow rings (no fill), so the crew dot inside stays visible and clickable.
+  sitePane.style.zIndex = 640;
   plannerSitesRenderer = L.svg({ pane: 'plannerSites' });
   // Dedicated pane above the overlay canvas for the coverage hover-highlight, so a
   // single crew's footprint draws cleanly on top of the blended cells.
@@ -120,7 +124,23 @@ export function getMap() { return map; }
 /* Tell ui.js what a live layer is doing ('loading' | 'loaded' | 'error') so the toolbar can
    show it. Never throws into Leaflet's event loop. */
 function layerStatus(kind, status) {
+  if (kind === 'basemap' && status === 'error') drawFallbackGeography();
   try { if (handlers.onLayerStatus) handlers.onLayerStatus(kind, status); } catch (e) { console.warn('[layer-status]', e); }
+}
+/* Offline / blocked tiles (2026-11-30): with no basemap the dots floated on a blank canvas.
+   Draw the local geographic-area (GACC) outlines in the basemap pane so there is still a map
+   to read. Local file, no network; drawn once; purely visual. */
+let fallbackGeo = null;
+async function drawFallbackGeography() {
+  if (fallbackGeo || !map) return;
+  fallbackGeo = 'loading';
+  try {
+    const res = await fetch('gacc_regions.geojson');
+    if (!res.ok) throw new Error(res.status);
+    const gj = await res.json();
+    fallbackGeo = L.geoJSON(gj, { pane: 'basemap', interactive: false,
+      style: { color: '#94a3b8', weight: 1, opacity: 0.8, fillColor: '#94a3b8', fillOpacity: 0.06 } }).addTo(map);
+  } catch (e) { fallbackGeo = null; console.warn('[fallback-geo]', e); }
 }
 /* Several feeds can share one toolbar button (the wildfire button shows two). Their states
    are combined: 'error' if any feed last failed, else 'loading' if any is loading, else
@@ -376,7 +396,9 @@ export function flyToCrew(crew) {
   // "Invalid LatLng (NaN, NaN)" — which aborted the whole crew selection. Jump instead.
   const sz = map.getSize();
   if (!sz.x || !sz.y) { map.setView([crew.lat, crew.lng], Math.max(map.getZoom(), 8), { animate: false }); return; }
-  map.flyTo([crew.lat, crew.lng], Math.max(map.getZoom(), 8), { duration: 0.6 });
+  const z = Math.max(map.getZoom(), 8);
+  if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) map.setView([crew.lat, crew.lng], z, { animate: false });
+  else map.flyTo([crew.lat, crew.lng], z, { duration: 0.6 });
 }
 export function panTo(lat, lng) { map.panTo([lat, lng]); }
 
@@ -436,11 +458,16 @@ export function clearRadiusCircle() {
 export function setHypoPin(lat, lng) {
   if (hypoMarker) map.removeLayer(hypoMarker);
   const icon = L.divIcon({ className: '', html: '<div class="hypo-marker">H</div>', iconSize: [22, 22], iconAnchor: [11, 11] });
-  hypoMarker = L.marker([lat, lng], { icon, zIndexOffset: 1100, title: 'Hypothetical DDL — click to open its panel', alt: 'Hypothetical DDL' }).addTo(map);
+  hypoMarker = L.marker([lat, lng], { icon, zIndexOffset: 1100, title: 'Test crew (hypothetical) — click to open its panel', alt: 'Test crew' }).addTo(map);
   hypoMarker.on('click', (e) => {
     L.DomEvent.stopPropagation(e);
     if (handlers.onHypoMarkerClick) handlers.onHypoMarkerClick();
   });
+}
+/* "Only analyzed crews" in Coverage hides the test crew's pin when it is not in the analysis. */
+export function setHypoPinHidden(hidden) {
+  if (!hypoMarker || !hypoMarker._icon) return;
+  hypoMarker._icon.style.display = hidden ? 'none' : '';
 }
 export function clearHypoPin() {
   if (hypoMarker) { map.removeLayer(hypoMarker); hypoMarker = null; }
@@ -656,6 +683,22 @@ export function showMoatDiff(pinCells, curCells, labels = {}) {
 /* Area-basis footprint score for the coverage legend (Wave 2): Σ best band
    score over the unioned cells — companyScore's best-per-cell accounting,
    folded from the coverage cache. Display fold only; nothing is recomputed. */
+/* Cell counts for the coverage legend (2026-11-30): how many map cells within reach have a
+   selected crew in the top 20 / top 10, and — for two companies — which side holds them.
+   Plain counts of equal-sized cells; no demand weighting. */
+export function coverageCellTally(selectedCrews, plKey, groupOf = null) {
+  const perCrew = selectedCrews.map((c) => ({ crew: c, cells: coverageCache[coverageKey(c.id, plKey)] || [] }));
+  const t = { reach: 0, top20: 0, top10: 0, a: 0, b: 0, both: 0 };
+  for (const agg of aggregateCoverageCells(perCrew).values()) {
+    t.reach++;
+    const best = Math.min(...agg.crews.map((c) => c.rank));
+    if (best <= MOAT_CONFIG.bandOuter) t.top20++;
+    if (best <= MOAT_CONFIG.bandTop) t.top10++;
+    if (groupOf) { const k = classifyDuoCell(agg, groupOf).category; if (k !== 'neither') t[k]++; }
+  }
+  return t;
+}
+
 export function coverageAreaScore(selectedCrews, plKey) {
   const perCrew = selectedCrews.map((c) => ({ crew: c, cells: coverageCache[coverageKey(c.id, plKey)] || [] }));
   let total = 0, cells = 0;
@@ -703,13 +746,13 @@ export function showCushionCells(subject, cells, thinPerDay) {
     let color, tip;
     if (c.cushionPerDay == null) {
       color = rgb(148, 163, 184); // slate — no external competitor at this PL
-      tip = `<b>${subject.id}</b> · rank <b>#${c.rank}</b><br>No external competitor at this PL — external-threat cushion undefined`;
+      tip = `<b>${subject.id}</b> · rank <b>#${c.rank}</b><br>No crew from another company is available here — no cost gap to measure`;
     } else {
       const [r, g, b] = cushionRGB(c.cushionPerDay, thinPerDay);
       color = rgb(r, g, b);
       tip =
         `<b>${subject.id}</b> · rank <b>#${c.rank}</b><br>` +
-        `External-threat cushion: <b>${perDayMoney(c.cushionPerDay)}</b>` +
+        `Cost gap to the cheapest other-company crew: <b>${perDayMoney(c.cushionPerDay)}</b>` +
         (c.contested ? ' · <b>contested</b>' : c.cushionPerDay < 0 ? ' · external already cheaper' : '') + '<br>' +
         `Best external: <b>${c.bestExternal.id}</b> @ $${(+c.bestExternal.rate).toFixed(2)}/hr` +
         (c.siblingAdjacent ? '<br><span style="opacity:.85">sibling holds the adjacent position</span>' : '');
@@ -799,6 +842,46 @@ export function highlightSweepCells(cellList) {
   }
 }
 export function clearSweepHighlight() { if (sweepHighlight) sweepHighlight.clearLayers(); }
+export function sweepHighlightCount() { return sweepHighlight ? sweepHighlight.getLayers().length : 0; }
+
+/* Company audit map (third pass): every cell where at least one crew of the company ranks
+   top-20, coloured by HOW MANY of its crews do (1 = only one crew: emerald; 2+ = shared:
+   amber, deeper with more crews). Hovering a row outlines that crew's own cells: its unique
+   cells and its shared cells, the same sets the row's numbers count. */
+let auditLayer = null, auditHi = null;
+export const AUDIT_COLORS = { unique: '#10b981', shared: '#f59e0b' };
+export function showAuditCells(cells) {
+  clearAuditCells();
+  if (!map) return;
+  auditLayer = L.layerGroup().addTo(map);
+  const step = MOAT_CONFIG.cellDegrees;
+  for (const c of cells) {
+    const shared = c.n >= 2;
+    L.rectangle([[c.lat - step / 2, c.lng - step / 2], [c.lat + step / 2, c.lng + step / 2]], {
+      stroke: false, interactive: false,
+      fillColor: shared ? AUDIT_COLORS.shared : AUDIT_COLORS.unique,
+      fillOpacity: shared ? Math.min(0.62, 0.3 + 0.08 * (c.n - 2)) : 0.42,
+    }).addTo(auditLayer);
+  }
+}
+export function highlightAuditCrew(uniqueCells, sharedCells) {
+  clearAuditHighlight();
+  if (!map) return;
+  if (!auditHi) auditHi = L.layerGroup().addTo(map);
+  const step = MOAT_CONFIG.cellDegrees;
+  const draw = (c, color, dash) => L.rectangle([[c.lat - step / 2, c.lng - step / 2], [c.lat + step / 2, c.lng + step / 2]], {
+    interactive: false, color, weight: 2, opacity: 0.95, dashArray: dash, fill: true, fillColor: color, fillOpacity: 0.18,
+  }).addTo(auditHi);
+  for (const c of uniqueCells) draw(c, '#047857', null);
+  for (const c of sharedCells) draw(c, '#b45309', '3 2');
+}
+export function clearAuditHighlight() { if (auditHi) auditHi.clearLayers(); }
+export function clearAuditCells() {
+  clearAuditHighlight();
+  if (auditLayer) { auditLayer.remove(); auditLayer = null; }
+}
+export function auditCellCount() { return auditLayer ? auditLayer.getLayers().length : 0; }
+export function auditHighlightCount() { return auditHi ? auditHi.getLayers().length : 0; }
 
 /* ============================================================
    Company coverage overlay (company-wide moat)
@@ -967,11 +1050,26 @@ export function showCoverage(selectedCrews, allCrews, plKey, { onProgress, onDon
   // point-independent (global thinning), so build it once; the per-cell rank then runs
   // the shared moat math over it with no further thinning (keep = 1).
   const field = coverageCompetitiveField(selectedCrews, allCrews, keepFraction);
+  // Two companies (2026-11-30): each company is ranked over ITS OWN field — its crews
+  // exempt, the other company's crews thinned like any competitor. Exempting both sides at
+  // once made each company's rival immune to the availability scenario, so at PL3 Torres
+  // vs Alta Pacific showed 243 top-20 cells for T2C239 where the single-company view (and
+  // the Planner) showed 599. Now a company's footprint is the same here as when it is
+  // shown alone.
+  const fieldByGroup = {};
+  if (duo && groupOf) {
+    for (const g of ['A', 'B']) {
+      const side = selectedCrews.filter((c) => groupOf(c.id) === g);
+      if (side.length) fieldByGroup[g] = coverageCompetitiveField(side, allCrews, keepFraction);
+    }
+  }
+  const fieldFor = (crew) => (duo && groupOf && fieldByGroup[groupOf(crew.id)]) || field;
 
   // Footprints depend on the whole exempt set, so cache them per selection: re-key by a
   // selection signature and drop stale footprints when the selection changes (toggling
   // any crew rebuilds the field — and thus the rank — for every other crew).
-  const sig = selectedCrews.map((c) => c.id).sort().join(',');
+  const sideOf = (c) => (duo && groupOf ? ':' + (groupOf(c.id) || '-') : '');
+  const sig = selectedCrews.map((c) => c.id + sideOf(c)).sort().join(',');
   if (sig !== coverageSelectionSig) { for (const k in coverageCache) delete coverageCache[k]; coverageSelectionSig = sig; }
 
   // Only crews without a cached footprint (for this pl|slider|selection) need computing.
@@ -1002,7 +1100,7 @@ export function showCoverage(selectedCrews, allCrews, plKey, { onProgress, onDon
   if (!work.length) { finish(); return; }
   overlayJob = runChunked(work, ({ crew, lat, lng }) => {
     // Rank over the prebuilt set-exempt field; it is already thinned, so keep = 1.
-    const { rank, score } = moatScoreCell(crew, lat, lng, field, 1.0);
+    const { rank, score } = moatScoreCell(crew, lat, lng, fieldFor(crew), 1.0);
     acc.get(crew.id).push({ key: coverageCellKey(lat, lng), lat, lng, rank, score });
   }, { chunk: 150, onProgress, onDone: finish });
 }
@@ -1011,7 +1109,7 @@ export function showCoverage(selectedCrews, allCrews, plKey, { onProgress, onDon
    Rate desert overlay
    ============================================================ */
 // teal (cheap field) -> amber -> deep orange (rate desert), across lowRate..highRate.
-function desertColor(rate) {
+export function desertColor(rate) {
   const { lowRate, highRate } = DESERT_CONFIG;
   const t = clamp((rate - lowRate) / (highRate - lowRate), 0, 1);
   if (t < 0.5) { const u = t / 0.5; return rgb(lerp(20, 245, u), lerp(184, 158, u), lerp(166, 11, u)); }
@@ -1021,11 +1119,32 @@ function desertColor(rate) {
 // Each cell is scored over a sub-sampled set of land points (dispatch.js desertSamplePoints —
 // shared with the planner's finder so both quote the same value for a cell), then averaged.
 
+/* The Local rates cells now drawn (avg / min / max per cell), or null while computing. */
+export function desertCells() { return lastDesertCells; }
+/* Outline the cells whose average falls in [lo, hi) — the bar's hover/focus link to the map. */
+let desertHi = null;
+export function highlightDesertRange(lo, hi) {
+  clearDesertRange();
+  if (!lastDesertCells) return 0;
+  desertHi = L.layerGroup().addTo(map);
+  let n = 0;
+  for (const c of lastDesertCells) {
+    if (!(c.avg >= lo && c.avg < hi)) continue;
+    const s = (c.step || 1) / 2;
+    L.rectangle([[c.lat - s, c.lng - s], [c.lat + s, c.lng + s]], { pane: 'coverageHighlight', color: '#0f172a', weight: 1.5, opacity: .85, fill: false, interactive: false }).addTo(desertHi);
+    n++;
+  }
+  return n;
+}
+export function clearDesertRange() { if (desertHi) { desertHi.remove(); desertHi = null; } }
+export function desertRangeCount() { return desertHi ? desertHi.getLayers().length : 0; }
+
 export function showDesert(allCrews, plKey, { onProgress, onDone } = {}) {
   cancelOverlayJob();
   clearOverlayCells();
   const cacheKey = `${STATE.year}|${plKey}|${STATE.plSlider}`;
-  if (desertCache[cacheKey]) { drawCells(desertCache[cacheKey]); onDone && onDone(); return; }
+  if (desertCache[cacheKey]) { lastDesertCells = desertCache[cacheKey]; drawCells(lastDesertCells); onDone && onDone(); return; }
+  lastDesertCells = null;
 
   const keepFraction = effectiveKeepFraction(plKey);
   const d = DESERT_CONFIG.cellDegrees;
@@ -1054,12 +1173,12 @@ export function showDesert(allCrews, plKey, { onProgress, onDone } = {}) {
       `avg <b>$${stats.avg.toFixed(2)}</b> · low <b>$${stats.min.toFixed(2)}</b> · high <b>$${stats.max.toFixed(2)}</b><br>` +
       `<span style="opacity:.8">(${klass})</span> · ${cell.cLat.toFixed(1)}°, ${Math.abs(cell.cLng).toFixed(1)}°W`;
     const rect = drawRect(cell.cLat, cell.cLng, d, color, DESERT_CONFIG.fillOpacity, tip);
-    computed.push({ lat: cell.cLat, lng: cell.cLng, step: d, color, opacity: DESERT_CONFIG.fillOpacity, tip });
+    computed.push({ lat: cell.cLat, lng: cell.cLng, step: d, color, opacity: DESERT_CONFIG.fillOpacity, tip, avg, min: stats.min, max: stats.max });
     if (rect) overlayCells.addLayer(rect);
   }, {
     chunk: 40,
     onProgress,
-    onDone() { desertCache[cacheKey] = computed; onDone && onDone(); },
+    onDone() { desertCache[cacheKey] = computed; lastDesertCells = computed; onDone && onDone(); },
   });
 }
 
@@ -1164,12 +1283,15 @@ export function hideCompareLayer() {
 export function showPlannerSites(sites) {
   clearPlannerSites();
   for (const s of sites) {
+    const r = s.selected ? 13 : 9;
+    // halo: a wide pale ring under the coloured one, so it reads on any basemap or overlay
+    L.circleMarker([s.lat, s.lng], {
+      radius: r, color: 'rgba(255,255,255,.92)', weight: s.selected ? 7 : 6, fill: false,
+      interactive: false, renderer: plannerSitesRenderer || undefined, className: 'site-halo',
+    }).addTo(plannerSites);
     const m = L.circleMarker([s.lat, s.lng], {
-      radius: s.selected ? 8 : 5,
-      color: s.selected ? '#ffffff' : 'rgba(255,255,255,.7)',
-      weight: s.selected ? 2 : 1,
-      fillColor: s.color, fillOpacity: 0.92,
-      renderer: plannerSitesRenderer || undefined,
+      radius: r, color: s.color, weight: s.selected ? 4 : 3, fill: false,
+      renderer: plannerSitesRenderer || undefined, className: 'site-ring' + (s.selected ? ' sel' : ''),
     });
     if (s.label) m.bindTooltip(s.label, { direction: 'top', className: 'cell-tip' });
     if (typeof s.onClick === 'function') m.on('click', (e) => {

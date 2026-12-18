@@ -26,8 +26,12 @@
    Ties: subject cost == best external cost → cushion $0, contested.
    Negative cushion is possible for band cells the subject holds at
    rank > 1 (an external is already cheaper): shown, never clamped.
-   Costs are rotation-total dollars (the engine's unit); the
-   user-facing figure is $/day = total / NICC.rotation.
+   Costs are whole-assignment dollars (the engine's unit); the
+   user-facing figure is $/day = total / the assignment's days. Under the
+   research brief's reading the formula is 14-hour shift × 8-day assignment,
+   so days = NICC.hoursPerDay (8; historical field name). Until 2026-11-30
+   this divided by NICC.rotation (14), which under that reading is hours,
+   so every $/day figure was 8/14 of the per-day gap.
    ============================================================ */
 
 import {
@@ -65,7 +69,7 @@ export function externalThreatCushionCell(subject, lat, lng, field, keep, siblin
     rank: ro.rank, myCost: ro.myCost,
     bestExternal: bestExt, bestExternalCost: bestExt ? bestExtCost : null,
     cushion,
-    cushionPerDay: cushion == null ? null : cushion / NICC.rotation,
+    cushionPerDay: cushion == null ? null : cushion / NICC.hoursPerDay,   // 8 assignment DAYS (see header)
     contested: cushion === 0,
     siblingAdjacent: !!((ahead && isSib(ahead.c)) || (behind && isSib(behind.c))),
   };

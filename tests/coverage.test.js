@@ -19,7 +19,7 @@ import {
   generateGridPoints, zoneSamplePoints, desertCellAt, desertSamplePoints,
   computeRateDesertHoverStats, computeDesertCell,
 } from '../js/dispatch.js';
-import { composeScenarioField, evalPlacement, bandShareAtPoints, premiumViability, redundancyFold } from '../js/planner.js';
+import { composeScenarioField, evalPlacement, bandShareAtPoints, premiumViability, redundancyFold, headroomFromRows, rankLimitsAt, shareAtRate, limitRate, localLeaders } from '../js/planner.js';
 import { externalThreatCushionCell } from '../js/cushion.js';
 import { regionLabel, sweepGrid, effectiveFieldFor, sweepCellRow, sweepLattice, runSweep, detectCliffs } from '../js/sweep.js';
 import { crewCompetitiveCells } from '../js/planner.js';
@@ -233,7 +233,15 @@ function consistencyTests(crews) {
 
   test('thinFieldGlobal: removes the cheapest-by-base fraction, point-independently', () => {
     const survivors = thinFieldGlobal(crews, keep);
-    eq(survivors.length, crews.length - Math.floor(crews.length * (1 - keep)), 'kept count = keepFraction');
+    // 2026-11-30: the cut is a rate threshold, so a tie group at the cut is kept whole and
+    // the kept count is AT LEAST the nominal share (it was exactly n − floor(n(1 − keep))).
+    const nominal = crews.length - Math.floor(crews.length * (1 - keep));
+    assert(survivors.length >= nominal, `kept count ≥ nominal share (${survivors.length} vs ${nominal})`);
+    const removedAtCut = crews.filter(c => !survivors.includes(c));
+    if (removedAtCut.length) {
+      const maxRemoved = Math.max(...removedAtCut.map(c => c.base_cost));
+      eq(survivors.filter(c => c.base_cost === maxRemoved).length, 0, 'no crew at the dearest removed rate survives (ties go together)');
+    }
     assert(!survivors.some(c => c.id === cheap.id), 'cheapest crew (lowest base) is removed');
     assert(survivors.some(c => c.id === expensive.id), 'most expensive crew survives');
     const maxRemovedBase = Math.max(...crews.filter(c => !survivors.includes(c)).map(c => c.base_cost));
@@ -283,13 +291,71 @@ function consistencyTests(crews) {
     assert(!literal.some(c => c.id === cheap.id), 'global thinning dropped the cheapest crew');
   });
 
+  test('thinning: survivors do not depend on input order (ties are not settled by file order)', () => {
+    for (const k of ['PL2', 'PL3', 'PL4', 'PL5']) {
+      const kf = effectiveKeepFraction(k);
+      const a = new Set(thinFieldGlobal(crews, kf).map(c => c.id));
+      const rev = crews.slice().reverse();
+      const b = new Set(thinFieldGlobal(rev, kf).map(c => c.id));
+      eq(a.size, b.size, `${k} same count`);
+      for (const id of a) assert(b.has(id), `${k}: ${id} kept in both orders`);
+    }
+  });
+
+  test('thinning: selecting a crew never changes which OTHER crews are available', () => {
+    for (const k of ['PL3', 'PL5']) {
+      const kf = effectiveKeepFraction(k);
+      const none = new Set(competitiveField(crews, 0, 0, kf, null).map(c => c.id));
+      for (const subj of [expensive, cheap, crews[Math.floor(crews.length / 2)]]) {
+        const withS = competitiveField(crews, 0, 0, kf, subj).filter(c => c.id !== subj.id).map(c => c.id);
+        const noneMinus = [...none].filter(id => id !== subj.id);
+        eq(withS.length, noneMinus.length, `${k} ${subj.id}: same other crews`);
+        for (const id of withS) assert(none.has(id), `${k} ${subj.id}: ${id} also available with no selection`);
+      }
+    }
+  });
+
+  test('thinning: a what-if rate or a placed hypothetical does not move the availability cut', () => {
+    const kf = effectiveKeepFraction('PL3');
+    const base = new Set(thinFieldGlobal(crews, kf).map(c => c.id));
+    const mid = crews[Math.floor(crews.length / 2)];
+    const variant = makeRateVariant(mid, 89);                     // priced to the top
+    const swapped = crews.map(c => (c.id === mid.id ? variant : c));
+    const others = competitiveField(swapped, 0, 0, kf, variant).filter(c => c.id !== mid.id).map(c => c.id);
+    for (const id of others) assert(base.has(id), `${id} available only because of the what-if`);
+    eq(others.length, [...base].filter(id => id !== mid.id).length, 'same competitors as without the what-if');
+    const hypo = { ...makeRateVariant(cheap, cheap.rate), id: 'HYPO', hypo: true };
+    const withHypo = thinFieldGlobal([...crews, hypo], kf).filter(c => !c.hypo);
+    eq(withHypo.length, base.size, 'adding a hypothetical does not change who else is available');
+  });
+
+  test('every visible incident row has the rank that crew gets in its own moat at that point', () => {
+    const p = { lat: expensive.lat + 1.5, lng: expensive.lng - 1.0 };
+    for (const k of ['none', 'PL3']) {
+      const kf = effectiveKeepFraction(k);
+      const rows = rankIncident(crews, p.lat, p.lng, k, null, null).slice(0, 60);
+      for (const r of rows) {
+        const m = computeRankAtPoint(r.crew, p.lat, p.lng, crews, kf);
+        // The crew's own moat keeps it as the subject; in the unselected incident table it is
+        // kept only if it survives thinning — all rows here did, so the fields are identical.
+        eq(r.rank, m.rank, `${k} ${r.crew.id} incident rank = moat rank`);
+        eq(r.tied, m.tied, `${k} ${r.crew.id} tie count`);
+      }
+    }
+  });
+
   test('time filter HIDES rows but never renumbers: visible incident rank === moat rank', () => {
     const plat = expensive.lat + 4, plng = expensive.lng + 4;
     for (const tf of [6, 8, 10]) {
       const moat = computeRankAtPoint(expensive, plat, plng, crews, effectiveKeepFraction('none'));
       const rows = rankIncident(crews, plat, plng, 'none', tf, expensive);
       const myRow = rows.find(r => r.crew.id === expensive.id);
-      for (let i = 1; i < rows.length; i++) assert(rows[i].rank > rows[i - 1].rank, 'ranks strictly increasing (no renumber)');
+      // Competition ranking: exact cost ties share a rank, so ranks never DEcrease and a
+      // rank only repeats for rows with the same cost.
+      for (let i = 1; i < rows.length; i++) {
+        assert(rows[i].rank >= rows[i - 1].rank, 'ranks non-decreasing (no renumber)');
+        if (rows[i].rank === rows[i - 1].rank) eq(rows[i].cost, rows[i - 1].cost, 'a shared rank means an exact cost tie');
+      }
       assert(rows.every(r => r.mobHours <= tf), `all visible rows within ${tf}h`);
       if (myRow) eq(myRow.rank, moat.rank, `tf=${tf}: visible subject rank === moat rank`);
     }
@@ -502,6 +568,84 @@ function landMaskTests(crews26) {
 
 /* ---------- Planner tools: definitions that must agree (2026-11) ---------- */
 function plannerToolTests(crews26) {
+  /* ---- Exact rate limits (2026-12-18): the Planner's Rate, Bases and company rate table ---- */
+  const limitCrews = ['T2C230', 'T2C232', 'T2C967', 'T2C307', 'T2C625'].map(id => crews26.find(c => c.id === id));
+  test('exact rate limit: at the limit the engine gives the band at the target share, and one cent above it does not', () => {
+    for (const pl of ['none', 'PL4']) {
+      const spec = composeScenarioField({ scenario: 'probe', realCrews: crews26, plKey: pl });
+      for (const c of limitCrews) {
+        const lim = rankLimitsAt(c, c.lat, c.lng, spec, 200);
+        for (const band of ['top5', 'top10', 'top20']) for (const X of [25, 50, 100]) {
+          const r = limitRate(lim, band, X);
+          if (r.unbounded) continue;
+          assert(Math.abs(r.rate * 100 - Math.round(r.rate * 100)) < 1e-6, `${c.id} ${pl} ${band} ${X}%: a rate to the cent (${r.rate})`);
+          const at = evalPlacement(c, c.lat, c.lng, r.rate, spec, 200).share[band];
+          const above = evalPlacement(c, c.lat, c.lng, Math.round(r.rate * 100 + 1) / 100, spec, 200).share[band];
+          assert(at >= X - 1e-9, `${c.id} ${pl} ${band}: holds ${X}% at its limit $${r.rate} (engine share ${at})`);
+          assert(above < X - 1e-9, `${c.id} ${pl} ${band}: one cent above $${r.rate} it no longer does (engine share ${above})`);
+        }
+      }
+    }
+  });
+  test('exact rate limit: the share read off the limits is the engine\'s share at any rate, and never rises with the rate', () => {
+    const spec = composeScenarioField({ scenario: 'probe', realCrews: crews26, plKey: 'PL3' });
+    for (const c of limitCrews) {
+      const lim = rankLimitsAt(c, c.lat, c.lng, spec, 200);
+      eq(lim.n, zoneSamplePoints(c.lat, c.lng, 200).length, `${c.id}: the radius sim's own sample points`);
+      let prev = { top5: 101, top10: 101, top20: 101 };
+      for (const rate of [40, 50, 54.5, c.rate - 1, c.rate, c.rate + 0.25, 62, 70, 90]) {
+        const ev = evalPlacement(c, c.lat, c.lng, rate, spec, 200);
+        for (const band of ['top5', 'top10', 'top20']) {
+          const sh = shareAtRate(lim, band, rate);
+          assert(Math.abs(sh - ev.share[band]) < 1e-9, `${c.id} ${band} at $${rate}: limits ${sh} vs engine ${ev.share[band]}`);
+        }
+      }
+      for (const rate of [40, 50, 55, 60, 65, 70, 90]) for (const band of ['top5', 'top10', 'top20']) {
+        const sh = shareAtRate(lim, band, rate);
+        assert(sh <= prev[band] + 1e-9, `${c.id} ${band}: share does not rise from one rate to a higher one`);
+        prev[band] = sh;
+      }
+    }
+  });
+  test('exact rate limit: a moved base is ranked without the crew\'s own listing; too few rivals means any rate; no US land means no answer', () => {
+    const spec = composeScenarioField({ scenario: 'probe', realCrews: crews26, plKey: 'none' });
+    const c = limitCrews[0], other = crews26.find(x => x.id === 'T2C232');
+    const moved = rankLimitsAt(c, other.lat, other.lng, spec, 200);
+    const r = limitRate(moved, 'top10', 50);
+    const ev = evalPlacement(c, other.lat, other.lng, r.rate, spec, 200);
+    assert(ev.share.top10 >= 50 - 1e-9 && evalPlacement(c, other.lat, other.lng, Math.round(r.rate * 100 + 1) / 100, spec, 200).share.top10 < 50, `moved to another base, the limit $${r.rate} is still the engine's edge`);
+    const tiny = composeScenarioField({ scenario: 'probe', realCrews: crews26.slice(0, 4).concat(c), plKey: 'none' });
+    const few = rankLimitsAt(c, c.lat, c.lng, tiny, 200);
+    assert(limitRate(few, 'top5', 50).unbounded && limitRate(few, 'top20', 100).unbounded, 'with four rivals it is top-5 at any rate');
+    eq(shareAtRate(few, 'top5', 500), 100, 'and its share says so');
+    const sea = rankLimitsAt(c, 30.0, -140.0, spec, 100);
+    eq(sea.n, 0, 'mid-Pacific: no sample points');
+    eq(limitRate(sea, 'top10', 50).rate, null, 'so no limit is quoted');
+  });
+  test('who is in the top 20 nearby: the subject\'s share is the engine\'s, a one-crew company\'s share is that crew\'s, and no share exceeds 100%', () => {
+    for (const pl of ['none', 'PL3']) {
+      const spec = composeScenarioField({ scenario: 'probe', realCrews: crews26, plKey: pl });
+      for (const c of limitCrews.slice(0, 3)) {
+        const L = localLeaders(c, spec, 200, 20);
+        const ev = evalPlacement(c, c.lat, c.lng, c.rate, spec, 200);
+        eq(L.n, ev.n, `${c.id} ${pl}: same points`);
+        assert(Math.abs(L.subjectShare - ev.share.top20) < 1e-9, `${c.id} ${pl}: subject share ${L.subjectShare} vs engine ${ev.share.top20}`);
+        const pts = zoneSamplePoints(c.lat, c.lng, 200);
+        let checked = 0;
+        for (let i = 1; i < L.companies.length; i++) assert(L.companies[i - 1].share >= L.companies[i].share - 1e-9, 'largest share first');
+        for (const co of L.companies) {
+          assert(co.share > 0 && co.share <= 100 + 1e-9, `${co.company}: ${co.share}%`);
+          const all = crews26.filter(x => x.company === co.company && x.id !== c.id);
+          // (PL none only: under a PL the list keeps the subject available, which a plain engine call for the other crew would not)
+          if (pl !== 'none' || all.length !== 1 || checked >= 4) continue;
+          // one crew: the company is in the band exactly where that crew is, ranked in the same field
+          const solo = bandShareAtPoints(all[0], pts, spec.field, spec.keep);
+          assert(Math.abs(co.share - solo.share.top20) < 1e-9, `${co.company} (one crew ${all[0].id}) ${pl}: ${co.share} vs engine ${solo.share.top20}`);
+          checked++;
+        }
+      }
+    }
+  });
   test('rate desert: the finder quotes the OVERLAY cell value — two sites in one cell agree', () => {
     const a = [44.10, -121.30];                                   // central Oregon; the second site is 0.3° away in the same 1° cell
     const ca = desertCellAt(...a), cb = desertCellAt(a[0] + 0.3, a[1] - 0.3);
@@ -563,6 +707,19 @@ function plannerToolTests(crews26) {
       const b = externalThreatCushionCell(subj, la, ln, spec.field, spec.keep, sib);
       eq(b.cushion, a.cushion, 'cushion'); eq(b.siblingAdjacent, a.siblingAdjacent, 'adjacency');
     }
+  });
+
+  test('cost gap per day = whole-assignment gap / the 8 assignment days (was / 14, the shift hours)', () => {
+    const subj = crews26.find(c => c.id === 'T2C230');
+    const spec = composeScenarioField({ scenario: 'probe', realCrews: crews26, scopeCrews: [], plKey: 'none', subject: subj });
+    let n = 0;
+    for (const [la, ln] of moatLatticePoints(subj, undefined, { landMask: true }).filter((_, i) => i % 40 === 0)) {
+      const r = externalThreatCushionCell(subj, la, ln, spec.field || crews26, spec.keep ?? 1);
+      if (r.cushion == null) continue;
+      n++;
+      assert(Math.abs(r.cushionPerDay * 8 - r.cushion) < 1e-6, `per-day × 8 = total (${r.cushionPerDay} × 8 vs ${r.cushion})`);
+    }
+    assert(n > 0, 'some cells have an other-company crew');
   });
 
   test('sweep region label: bearing is true compass bearing (east-west scaled by latitude)', () => {
@@ -664,7 +821,9 @@ function sweepGridTests(crews26) {
     const after = detectCliffs(steps, cells, subj, base, { noisePct: 2, skipIdx: baseIdx });
     const hit = after.find(straddles);
     assert(hit, 'the interval containing the current rate is flagged');
-    assert(Math.abs(hit.dScorePct - 2.87) < 0.1, `drop is about −2.87% of current area (got ${hit.dScorePct.toFixed(2)})`);
+    // Was 2.87 before 2026-11-30: the PL3 field now keeps the whole $59.25 tie group (628
+    // crews instead of 616), which changes the area numbers slightly, not the behaviour.
+    assert(Math.abs(hit.dScorePct - 3.04) < 0.1, `drop is about −3.04% of current area (got ${hit.dScorePct.toFixed(2)})`);
     assert(Math.abs((hit.toRate - hit.fromRate) - 0.25) < 0.011, 'it is one regular $0.25 step wide');
   });
 
@@ -684,6 +843,35 @@ function sweepGridTests(crews26) {
     const some = redundancyFold([{ key: 'a', rank: 5 }, { key: 'b', rank: 9 }], [[{ key: 'a', rank: 3 }]]);
     eq(some.pctNew, 50, 'one of two competitive cells is new');
   });
+
+  test('rate test: the answer says where it sits on the tested range (none / bottom / within / top)', () => {
+    const rows = (shares) => shares.map((v, i) => ({ rate: 56 + i, share: { top10: v } }));
+    eq(headroomFromRows(rows([10, 20, 30]), 'top10', 50).status, 'none', 'nothing passes');
+    eq(headroomFromRows(rows([10, 20, 30]), 'top10', 50).bestRow.rate, 58, 'closest miss is the best share');
+    eq(headroomFromRows(rows([60, 40, 30]), 'top10', 50).status, 'at-bottom', 'only the lowest passes');
+    const w = headroomFromRows(rows([80, 60, 40]), 'top10', 50);
+    eq(w.status, 'within', 'limit inside the range'); eq(w.headroom, 57, 'highest passing');
+    eq(headroomFromRows(rows([90, 80, 70]), 'top10', 50).status, 'at-top', 'still passing at the top: limit is at least that');
+    eq(headroomFromRows([], 'top10', 50).status, 'empty', 'no rows');
+  });
+
+  test('redundancy: sister crews are judged WITHOUT the subject (exact one-place correction = full re-rank)', () => {
+    const torres = crews26.filter(c => /^torres contracting/i.test(c.company));
+    assert(torres.length > 5, 'fixture company present');
+    const spec = composeScenarioField({ scenario: 'add', realCrews: crews26, scopeCrews: torres, plKey: 'PL3' });
+    const subj = torres.find(c => c.id === 'T2C239') || torres[0];
+    const mates = torres.filter(c => c.id !== subj.id).slice(0, 6);
+    const subjCells = crewCompetitiveCells(subj, spec.field);
+    const withCells = mates.map(m => crewCompetitiveCells(m, spec.field));
+    const fieldNo = spec.field.filter(c => c.id !== subj.id);
+    const trueCells = mates.map(m => crewCompetitiveCells(m, fieldNo));
+    const fast = redundancyFold(subjCells, withCells, { without: subj });
+    const exact = redundancyFold(subjCells, trueCells);
+    eq(fast.newReach, exact.newReach, 'new reach'); eq(fast.overlap, exact.overlap, 'overlap');
+    eq(fast.companyCompetitiveCells, exact.companyCompetitiveCells, 'company cells');
+    const naive = redundancyFold(subjCells, withCells);
+    assert(naive.newReach >= exact.newReach, 'the old fold could only over-count new reach');
+  });
 }
 
 /* ---------- IMSR report age: calendar days on this computer ---------- */
@@ -696,6 +884,13 @@ function imsrTests() {
     eq(Imsr.reportAgeDays(new Date(y, m - 1, d + 1, 23, 59)), 1, 'late evening the next day');
     eq(Imsr.reportAgeDays(new Date(y, m - 1, d + 2, 0, 1)), 2, 'two days on');
     eq(Imsr.reportAgeDays(new Date(y, m - 1, d + 20, 12, 0)), 20, 'twenty days on (across a month end and a clock change)');
+  });
+
+  test('IMSR: a report dated in the future is NOT current (age < 0 counts as stale)', () => {
+    const [y, m, d] = Imsr.reportDate().split('-').map(Number);
+    eq(Imsr.reportAgeDays(new Date(y, m - 1, d - 1, 12, 0)), -1, 'the day before the report date');
+    eq(Imsr.isStale(new Date(y, m - 1, d - 1, 12, 0)), true, 'future-dated → stale');
+    eq(Imsr.isStale(new Date(y, m - 1, d, 12, 0)), false, 'same day → current');
   });
 }
 

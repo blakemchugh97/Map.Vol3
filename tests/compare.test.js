@@ -66,7 +66,7 @@ function dataTests(c25, c26) {
     const rotated = new Map(mine.map((c, i) => [c.id, rates[(i + 7) % rates.length]]));
     const shuffled = c26.map(c => (rotated.has(c.id) ? { ...c, rate: rotated.get(c.id) } : c));
     const r = buildCompare(c26, shuffled).companyRollup.find(x => x.company === NAME);
-    for (const k of ['d_min', 'd_low', 'd_median', 'd_high', 'd_max', 'd_spread']) eq(r[k], 0, `${k} unchanged by the shuffle`);
+    for (const k of ['d_min', 'd_low', 'd_median', 'd_high', 'd_max', 'd_spread', 'd_mean']) eq(r[k], 0, `${k} unchanged by the shuffle`);
     eq(r.ladder_gap, 0, 'ladder gap');
     eq(r.cheap_from, r.cheap_to, 'crews in the field\'s cheapest quarter');
     assert(r.id_mean_abs > 1, `yet BY CREW ID the same crews "changed" $${r.id_mean_abs} on average`);
@@ -122,6 +122,11 @@ function dataTests(c25, c26) {
     near(r.ladder_to.high, b.slice(-9).reduce((s, v) => s + v, 0) / 9, 0.006, 'priciest third = mean of the 9 priciest of 26');
     near(r.id_mean_abs, 4.24, 0.011, 'mean |Δ| by crew ID'); near(r.ladder_gap, 1.56, 0.011, 'mean |Δ| by ladder position');
     eq(r.reshuffled, true, 'flagged');
+    // 2026-12-18: the company's average rate per crew, EVERY crew counted, whichever id it carries
+    const avg = (x) => x.reduce((t, v) => t + v, 0) / x.length;
+    near(r.mean_from, avg(a), 0.006, 'mean 2025 = the average of all 18 crews'); near(r.mean_to, avg(b), 0.006, 'mean 2026 = the average of all 26 crews');
+    near(r.mean_from, 61.83, 0.011, 'mean 2025'); near(r.mean_to, 62.21, 0.011, 'mean 2026');
+    near(r.d_mean, avg(b) - avg(a), 0.011, 'change in the average rate per crew'); assert(r.d_mean > 0 && r.d_median < 0, 'the average rose although the median fell (a few high-rate crews were added)');
   });
 
   test('every company: counts add up to the two fields, ladders hold exactly its crews, quarter counts recount', () => {
@@ -135,6 +140,7 @@ function dataTests(c25, c26) {
         assert(r.ladder_to.low <= r.ladder_to.median + 1e-9 && r.ladder_to.median <= r.ladder_to.high + 1e-9, `${r.company}: low ≤ median ≤ high`);
       } else {
         eq(r.d_low, null, `${r.company}: no Δ when one year is missing`); eq(r.reshuffled, false);
+        eq(r.d_mean, null, `${r.company}: no average-rate change when one year is missing`);
       }
     }
     const q25 = (arr) => quantile(asc(arr.map(c => c.rate)), 0.25);

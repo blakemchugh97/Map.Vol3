@@ -2,66 +2,275 @@
 
 Newest first. One entry per meaningful change set; the commit history has the detail.
 
-## 2026-11-29 — One rate tool: the optimizer's headroom is read off the rate sweep
+## 2026-12-18 — Planner: questions with their answers, exact rate limits
 
-Owner's decision ("Yes, merge them"), following the assessment in the entry below: the Rate
-optimizer and the Rate sweep asked the same question over two different areas and gave two
-different "safe rates" about $1.50 apart. There is now one rate tool, on one area.
-`js/ui.js`, `css/app.css` and the tests changed; `dispatch.js`, `planner.js`, `sweep.js`,
-`cushion.js` and `config.js` are untouched, and no ranking, cost or thinning rule changed.
+Detail and the number checks: `WORKLOG_2026-12-18_planner.md`. No engine formula, data file or
+contract rule changed.
 
-### What it does now
+### Checked
+- Every Planner figure recomputed by an independent program: 19,372 of 19,372 agree for the old
+  Planner, 14,354 of 14,354 for the new exact limits, 105 of 105 for what the new panel prints.
 
-- **What should it charge? → Rate sweep.** One run answers both former tools. On top: **Rate
-  headroom**, the share of the map in the chosen band at the current rate, and the competitive
-  area. Below: the sentence that says whether the crew passes today and by how much, a rate
-  table (closed until asked for), then the map section — figures at the slider's rate, the
-  area chart with the headroom marked on it, the slider, cliffs and the lose-rate surface, as
-  before.
-- **Headroom uses the optimizer's own rule** (`headroomFromRows` in `planner.js`, unchanged):
-  the highest tested rate at which the crew is in the band (top-5 / 10 / 20) in at least the
-  threshold share (default 50%) of the places tested. Only the places changed: they are now
-  the sweep's map cells within 350 mi of the base (415 for a Phoenix crew), which are the same
-  cells the moat, the Margin view and the "where it stands" line use.
-- **Changing the band or the threshold re-reads the finished sweep** — no second run.
-- **A crew priced far above the field** finds no passing rate in the default band (10% below
-  to 25% above its own rate). The panel says so and offers **Look at lower rates**, which
-  widens the band by 15 points (to at most 50% below) and runs again.
-- The separate Headroom view, its Run button and its settings are gone. The Planner has four
-  tools in the DOM instead of five: sweep, cushion (Margin), finder, redundancy.
+### Fixed
+- A real crew's Planner results were not re-worked when a test crew was placed, moved or
+  re-priced. Answers are now tied to the year, availability scenario, band settings and test crew.
 
-### Numbers that are different from before — read this before comparing old notes
+### Changed
+- The Planner is a list of questions, each with its answer under it. No Run buttons; answers follow
+  every change. Crew: rate, other companies, bases, overlap. Company: crew rates, overlap.
+- "Up to what rate does it hold top-N" is exact to the cent (`rankLimitsAt`, `limitRate`,
+  `shareAtRate` in `js/planner.js`), in place of a grid of rates tested $1 apart. The cent is
+  confirmed against the engine's own ranks.
+- Rate detail: the three limits, a chart of the exact curves, the limits under each preparedness
+  level, the Rate map. The Rate map reads in map cells kept / to a sister crew / to another company
+  / gained; the area index is behind an i dot.
+- New "who is in the top 20 nearby" list by company (`localLeaders`).
+- Possible bases: one row per town, compared with the current base; "Put a test crew here".
+- Company rates: each crew's rate, the rate it holds to, and the room between them, sortable.
+- The band settings (50% of places within 200 mi) sit behind one line.
+- Help and glossary entries rewritten for the above.
 
-- **Rate headroom is about $1.50 lower than the old optimizer's figure** for the same crew
-  and settings. That is the 200-mi-versus-350-mi difference measured in the entry below
-  (optimizer higher in 160 of 162 cases); it is not a new calculation. Headroom figures
-  written down before today are not comparable with the ones shown now.
-- **Rates tested** are now relative to the crew's own rate in $0.25 steps, not $56–$66 in $1
-  steps, so the headroom is read four times finer.
-- **The site finder's default radius is 350 mi, was 200**, so a site's headroom and the rate
-  sweep's headroom describe the same reach. It is still a setting; the finder's own sample
-  points are not the sweep's map cells, so the two can differ by a step.
-- **JSON export**: the `optimizer` block is gone; `sweep` gained a `headroom` block.
+### Tests
+- coverage 76/76 (4 new), compare 9/9, ui-flows 77/77 (Planner tests rewritten; `?only=` filter
+  added to the ui-flows page).
 
-### Still with the owner
+## 2026-12-18 — Fixes JB circled in the review gallery
 
-- Retire the **Margin** view or keep it only for crews that are cheapest somewhere.
-- Move the **company audit** into Coverage.
-- Fold the crew panel's **competitive radius / rate sensitivity** into the rate sweep. They
-  still use a radius picked in that panel, so they can show a different figure from headroom.
+JB marked up the screenshot gallery by circling spots in comments (16 threads). Detail, with what
+each circle was on: `WORKLOG_2026-12-18.md`. No engine formula, data file or contract rule changed.
 
-### Checks
+### First screen and sidebar
+- **Guide** is a toolbar button (also `G` and the brand title) instead of a panel that opens by
+  itself. A first visit shows a one-time "New here? Open the guide" pointer. The "Show this when the
+  map opens" checkbox is gone.
+- Rate tier chips sit two by two with the count over the range; nothing runs out of its box.
+- The Available pill says "All crews", or "628 of 880 crews · PL3". The contract year is shown once
+  (the year switch); the pill names it only while the sidebar is collapsed.
+- The "⌂6" base-count pill is gone from the crew list rows. The crew panel still says how many
+  crews share a base.
+- The map key keeps its dots and loses its paragraph (it is the key's title text now).
 
-- `tests/ui-flows.test.html` 51/51. New check: the headroom on screen equals the highest swept
-  rate whose top-10 share, recounted from the sweep module's own ranks, is at least 50%; the
-  top-20 count at the current rate equals the standing line; switching band re-reads without a
-  run; an expensive crew (T2C625) gets "Look at lower rates" and is swept again to $51.42.
-  Four older checks were rewritten because they drove the removed view.
-- `tests/coverage.test.html` 64/64, `tests/compare.test.html` 9/9, IMSR 4/4.
-- By hand: T2C232, FY2026, PL none — headroom $57.13 against its $58.75 rate, top-10 in 22% of
-  415 cells today, 50% with the slider at $57.13.
-- Not verified: Safari / Firefox, a phone, the finder's run time at 350 mi on a slow machine,
-  FY2025, PL levels other than none by hand.
+### Ranks
+- A shared rank says **tied** in words, in the crew list, crew panel, company panel and incident
+  table. The bare "=" read as a typo, and a column of "#132=" for crews in different zones read as
+  a logic error. It is not one: 131 crews charge less than $58.75 and 10 charge exactly $58.75.
+- Company panel: the lowest-rate card reads "132nd lowest of 880 rates, tied with 9 others"; the
+  column is named "Rate rank"; the footnote says the rank counts price only across the whole field
+  and that rank at a fire adds travel. The "Which of these 26 crews..." sentence is removed and the
+  scope of the competitive-position check is behind an i dot.
+
+### Incident
+- The card under Drop Incident only guides placing (or moving) the pin. Max mob time, the ring,
+  Move pin and Clear incident sit at the top of the ranking panel, above the list they act on, and
+  only once there is a list.
+
+### Coverage legend
+- The paragraph of cell counts is one bar: share of the ground within reach where a selected crew
+  ranks top 10, top 20, or not at all. Exact counts are behind the i dot. Two companies get a
+  three-part bar (A only, both, B only) above the three counts.
+
+### Compare
+- `compare.js` adds `mean_from`, `mean_to`, `d_mean` per company: the average rate over every crew
+  the company fields in a year, whichever ID each crew carries.
+- Overview: "Companies in both years: average rate per crew" (pricier / unchanged / cheaper) and
+  the largest **company** moves replace the same-slot crew-ID bar and crew-ID movers.
+- Companies tab opens on a dumbbell chart, one line per company (open dot FY2025, filled dot
+  FY2026, green lower, red higher), ordered by change, rate now or crews, home company first. A
+  line opens the company's rate ladder. The ladder table is behind the Table button. The whole
+  field is drawn the same way at five positions of the rate ladder.
+- The tab scrolls as one page and keeps its place when a click redraws it.
+
+### Planner (quick wins; the full Planner pass comes next)
+- Rate test: a chart first (share of sampled points in top-5 / top-10 / top-20 at each tested
+  rate, the target line, the current rate, the highest passing rate). The table opens on request
+  and stays open for the session. The long caveat is behind an i dot; "not a price recommendation"
+  stays on screen.
+- Cost gap: one line of explanation, the rest behind an i dot.
+
+### Tests
+- ui-flows 77/77 (two new tests; ten updated for the above), coverage 72/72, compare 9/9 (the
+  Torres fixture now also checks the per-crew average: $61.83 to $62.21).
+
+## 2026-11-30 (third pass) — Six workstreams from JB's review
+
+Brief, evidence and acceptance checks: `WORKLOG_2026-11-30.md`, "Third pass". No engine formula,
+data file or contract rule changed. Code editing was done sequentially by one lead (the changes
+overlap in `ui.js` and `app.css`); only the audits ran in parallel.
+
+### Crew list and rate tiers
+- Sort-fade regression test (PL3, select / deselect, sort round trip). The bug was already fixed in
+  this copy; the test fails if the fix is reverted (checked). "Set aside" now reads as a labelled
+  status, not a fade alone.
+- Rate readout shows the year's real range at the slider ends (FY2026 $47.93–$89.00, FY2025
+  $51.00–$67.15). Default lower limit kept at "none" (a $55 floor would hide the whole #1 group).
+- Tier names and edges come from one table (`TIERS`): Under $59.50 · $59.50 to $60.99 · $61.00 to
+  $62.99 · $63.00 and up, with an info note giving each year's counts and the rationale.
+
+### Shared workspace
+- Info notes open on click or Enter only, one at a time, and close with Esc (focus returns),
+  an outside click, scroll or resize. No hover tips anywhere.
+- The field card folds away when a panel opens (the saved preference is untouched); its title
+  keeps "kept / total crews · PL · year".
+- Panel size: Compact / Standard / Expanded (S M L), arrow keys, remembered; Expanded only where
+  it fits.
+
+### Planner by subject
+- Three subjects: the open **crew**, its **company** (audit), a **test crew**. A real crew is ranked
+  in the market as it is or without sister crews you tick; it is never "new" or "joining".
+- Test crew: New company / Joins a company / Replaces crews, each with what it changes, and a
+  company picker (home company by default), so Overlap works without visiting Coverage.
+- Four questions, one line each, Run first; "Possible bases" now tests the crew's current rate,
+  so it agrees with the Rate table at the current base.
+
+### Coverage and company audit
+- "Map dots: All crews / Only analyzed crews" no longer rebuilds the panel (it jumped to the top on
+  every click), says why when no crew is ticked, and keeps the open crew's dot.
+- "Low-cost area" renamed **Crew coverage** in everything a user reads (ids and saved keys kept).
+- Company audit names its scope, draws its cells (one crew only / shared by 2+), and outlines a
+  crew's unique (solid) and shared (dashed) cells on hover, focus or click.
+- Tier chips show ticked / total and expose pressed / mixed / not pressed.
+
+### Test crew and site finder
+- Rate control: − / + by $0.25 (Shift $1), typed value, slider over both years' span with the
+  median marked; held to $35–$100 with a note when a value is changed (was a silent $1 floor and
+  no ceiling). Standing: "#N of M (tied with k)", tier and distance to the next, base cost,
+  share of crews it undercuts, and "was #N" after a change. Focus stays on the control.
+- Finder table: town (from the address) with distance under it, "Passes to", share at the
+  cheapest rate, going rate nearby, definitions behind info dots. Category fix: a site passing
+  only in the bottom third was labelled "mid-range".
+- Candidate sites are coloured rings with a halo in a pane above the crew dots (they sat under
+  them and could not be seen).
+
+### Rate map, Compare, Local rates
+- Cliff list: one summary line, Raising (losses first, then largest) and Cutting groups, five each
+  then "Show all", a size bar per row. A row lists every crew crossed, moves the slider to that
+  rate and pans the map; hover and focus flash its cells. Slider, map diff and hover kept.
+- Compare: an Overview above the tabs (both years' rates on one axis, counts that open their list,
+  same-slot pricier / unchanged / cheaper, largest moves that find the crew). Lists unchanged.
+- Local rates: the legend keeps "Avg rate of cheapest 15 available" and its colour ramp; the rest
+  is a bar at the bottom-left counting the cells at each rate in the map's colours, with the
+  $58 / $64 scale ends marked; hover or focus a bar to outline its cells. The colour scale itself
+  is unchanged (see WORKLOG for why).
+
+### Tests
+- ui-flows 75/75 (was 60 in this README; 70 before workstreams 5–6), coverage 72/72, compare 9/9,
+  IMSR fixtures 4/4. One old test changed meaning on purpose: the test crew's $1 floor is now
+  $35–$100, as asked.
+
+## 2026-11-30 (second pass) — Answers first, for a new user
+
+A product-quality pass after the review below: what a new user sees first, answers before
+mechanics, results compared with the current state, and honest empty, small and failed states.
+The brief and evidence are in `WORKLOG_2026-11-30.md`. No engine formula changed.
+
+### Starting and finding things
+- **Start panel** ("What do you want to know?") opens with the map: what the product ranks, what
+  a rank is not, what is data / calculated / assumed, and seven questions that open the right tool
+  already pointed at the home company. The brand title reopens it; it can be turned off.
+- **Help** opens with a plain intro (acronyms spelled out), a contents list, Quick start before
+  Data sources.
+- **Keyboard:** skip links to search and to the map tools; ↓ from search moves into the results
+  and Enter opens the first; a page heading for screen readers; the crew fly-to respects reduced
+  motion.
+
+### Answers before mechanics
+- **Company panel: Competitive position.** On demand (about 0.25 s per crew), which crews rank
+  top-20 somewhere and which nowhere, with top-20 / top-10 cell counts (Torres FY2026: 10 of 26;
+  341 cells together). Same cell math as Coverage; scope stated.
+- **Incident:** the home company's best crew with its gap to #1 in dollars (whole assignment and
+  per day); "N crews within 6 h" instead of "available" when a time limit hides rows; an empty
+  state when the limit hides everyone; a note when the pin is outside the US land outline; Dist
+  and the mobilization buffer explained; company under the crew ID so Cost is always visible.
+- **Compare:** the home company pinned at the top of the company table with a one-line summary;
+  FY2025's provenance in the header; plainer labels.
+
+### Compared with now; small bases
+- **Possible bases** pins the crew's current base first, adds a "vs now" column and a one-sentence
+  answer; reading notes fold away; the table scrolls inside the panel.
+- **Rate map** opens on the current rate (it opened on the top of the range).
+- **Small bases:** below an index of 5 (rate map) or 10 cells (cost gap, overlap) results show
+  counts or differences, not percentages ("+3223%" from a 0.5 index is gone). With no held cells
+  the cost gap says so instead of showing "—" and "0 · 0%".
+- **"Settings changed since this run"** now also fires when the tool's own inputs change (band,
+  share, rate range, radius, sweep range, cost-gap threshold).
+- **Overlap** no longer says "competing as itself" above a result computed for the crew's company.
+- **Cancel** on the progress chip stops coverage, low-cost area, local rates and every Planner run.
+
+### Advice and jargon removed
+- Removed: "raise the preparedness level", "an opening for premium entry", "strong position".
+- Renamed in legends and panels: Company / Two-company moat → Coverage; Footprint score → Area
+  index (relative); Lose-rate surface → the rate at which each cell drops out; siblings → sister
+  crews; DDL → Home base; Base cost marked as calculated; "(persisted)", "exact engine, chunked",
+  "≈ N cost calculations", "Sit-rep (exp.)", "Hypothetical DDL" replaced.
+
+### States
+- **Data loading:** each year is loaded and checked on its own. If FY2025 is missing or damaged
+  the app opens with FY2026, switches off the year toggle and Compare, and says why. A missing,
+  unreachable, invalid-JSON, empty or malformed active-year file gets its own message.
+- **Offline basemap:** local region outlines are drawn so the map is still readable.
+
+### Presentation
+- Filled accent controls meet AA (white on #2563eb, 5.2:1).
+- 12 px floor for body text, hints and tables (`--text-sm` 11 → 12 px).
+- Toolbar fits on one line per group at 1100 px; tablet portrait (761–900 px) opens with the crew
+  list folded and the toolbar clear of the workspace column; a larger toast close target.
+
+### Tests
+- `tests/ui-flows.test.html` 54 → 60: Start panel, rate-rank ties, company position (10 of 26),
+  incident gap / empty / off-land, Planner input-change flag and rate-map default, Cancel.
+
+## 2026-11-30 — Truthful rankings and plain language for business users
+
+A review pass aimed at operators, planners and executives. Details, evidence and the open
+questions are in `WORKLOG_2026-11-30.md`.
+
+### Ranking engine (`dispatch.js`, `planner.js`, `map.js`)
+
+- **One tie rule.** Before: the incident table ranked by sort position (equal costs got different
+  numbers in crew-ID order) while the low-cost area used "1 + strictly cheaper" (the subject won
+  ties). Now every surface uses competition rank: equal costs share a rank, and the incident
+  table marks ties with `=`. Why: the research brief says ties are settled by a drawing, so no
+  crew should be shown ahead of an equal one.
+- **Availability as a rate threshold.** Before: the PL cut removed a share of the field after
+  sorting, split crews with equal rates by ID, and moved by one crew depending on which crew was
+  selected. Now `thinCutoff` turns the share into a threshold computed from the real field (test
+  crews and rate what-ifs never move it), tie groups are kept or set aside whole, and the result
+  does not depend on order or selection. FY2026 PL3 keeps 628 of 880 (was 616). The analyzed crew
+  is always kept.
+- **Overlap** judges sister crews as if the subject were absent (it used to rank them against a
+  field that still contained it). Two-company coverage ranks each company over its own field
+  (it used to exempt both). The Planner's market includes a placed test crew.
+- **Cost gap $/day** divides the whole-assignment gap by the 8 days of the assignment (it divided
+  by 14, the shift hours under the brief's reading, understating every figure by 43%). The $250
+  "thin" default was not changed and now flags fewer cells.
+- Formula labels: 14 = hours per shift, 8 = days per assignment (per the brief; the product, and
+  every cost, is unchanged). The clause text is not in this copy, so the formula is marked
+  unverified.
+
+### What the screen says
+
+- The Field card is the **Availability assumption**: "all crews available" by default, scenario
+  buttons described as an uncalibrated stress test, and how many crews are set aside below what
+  rate. The crew list dims and counts those crews; the incident panel says where the home company
+  stands or why it is missing.
+- Plain names: Test crew (was Hypo DDL), Low-cost area (Moat), Local rates (Rate desert), Cost
+  gap (External-threat cushion), Rate table (Headroom / optimizer), Overlap (Redundancy), Main
+  competitors (Threats). The rate question is "How does its rate affect its standing?" and no
+  tool is described as a price or site recommendation. Site groups are descriptive.
+- Rate table: the answer's position on the tested range ("≥" at the top, a clear "none pass"),
+  a grid that follows the crew's rate, and the current rate always tested.
+- Help opens with "what this can / cannot tell you" and a data-sources list; terms rewritten for
+  the new model. Crew panel flags city-centre geocodes and same-rate crews. Coverage shows cell
+  counts (and only / only / both for two companies) instead of a unitless score, and offers the
+  home company in one click.
+- IMSR: future or impossible report dates count as out of date; out-of-date levels are drawn
+  faint and labelled; a file that fails to load says why on the Field card.
+
+### Tests
+
+Engine 72 (was 64), UI flows 54 (was 50). Changed expectations are commented with the reason
+(kept count ≥ nominal with whole tie groups; ranks non-decreasing with shared ranks only for equal
+costs; the sweep cliff moved 2.87 → 3.04 because PL3 now keeps the $59.25 tie group).
 
 ## 2026-11-29 — Planner: one question at a time, and no panel opens on its own
 

@@ -62,71 +62,113 @@ export function thinField(crews, incidentLat, incidentLng, keepFraction) {
 }
 
 /* ---------- PL thinning (GLOBAL — the availability model for ranking) ----------
-   Drop the cheapest (1 - keepFraction) of crews BY THEIR OWN BASE COST (≡ rate,
-   since base_cost = rate × crewSize × rotation × hoursPerDay). This is the correct
-   model of "the cheapest crews are already committed to other fires": a crew's
-   chance of being unavailable depends on its general desirability (low rate), NOT
-   on how close it happens to be to the hypothetical point we're scoring.
+   ASSUMPTION, NOT CONTRACT. The agreement ranks crews by the cost formula above and calls
+   down the list until an available crew accepts; it says nothing about preparedness
+   levels. This scenario treats the cheapest (1 − keep) share of the field as already
+   committed elsewhere, nationally, regardless of the point being scored. The keep shares
+   per PL (config.js PL_CONFIG) are planning assumptions with no calibration data behind
+   them; see the Help text "Availability assumption".
 
    Because the surviving set is point-INDEPENDENT (the higher-rate crews, the same
-   everywhere), ranking the survivors by cost-to-point is no longer circular: an
-   expensive crew is still beaten by the cheaper survivors near it, so it only looks
-   competitive where it genuinely has a geographic moat. Deterministic. */
-export function thinFieldGlobal(crews, keepFraction) {
+   everywhere), ranking the survivors by cost-to-point is not circular: an expensive crew
+   is still beaten by the cheaper survivors near it.
+
+   THE CUT IS A RATE THRESHOLD (2026-11-30). It used to be a crew count — drop exactly
+   floor(n × (1 − keep)) crews after a stable sort — which had three faults:
+     • the cut usually fell inside a group of crews with the same rate (FY2026 PL3: 12 of
+       the 24 crews at $59.25 were dropped, 12 kept), and which ones went was decided by
+       crew-id order — arbitrary, and nothing in the contract supports it;
+     • selecting a crew removed it from the count (n − 1), which moved the cut by one crew
+       and so changed OTHER crews' ranks depending on which crew happened to be selected;
+     • adding a hypothetical crew or a what-if rate shifted the cut the same way.
+   Now the threshold is the base cost of the crew at position floor(n × (1 − keep)) in the
+   REAL field (hypothetical crews left out; what-if variants counted at their real rate),
+   and every crew at or above it is kept. Crews tied on rate are kept or set aside
+   together, the result does not depend on input order, and selecting a crew or placing a
+   hypothetical never changes who else is available. The kept share is therefore "at
+   least keep", e.g. 628 of 880 at PL3 rather than 616. Deterministic and pure. */
+const _cutCache = new WeakMap();   // crews array → Map(keep → base-cost threshold)
+const realBase = (c) => (c._realBaseCost != null ? c._realBaseCost : c.base_cost);
+
+export function thinCutoff(crews, keepFraction) {
+  if (!(keepFraction < 1.0)) return -Infinity;
+  let byKeep = _cutCache.get(crews);
+  if (byKeep && byKeep.has(keepFraction)) return byKeep.get(keepFraction);
+  const costs = [];
+  for (const c of crews) if (!c.hypo) costs.push(realBase(c));
+  costs.sort((a, b) => a - b);
+  const idx = Math.floor(costs.length * (1 - keepFraction));
+  const cut = idx <= 0 ? -Infinity : (idx >= costs.length ? Infinity : costs[idx]);
+  if (!byKeep) { byKeep = new Map(); _cutCache.set(crews, byKeep); }
+  byKeep.set(keepFraction, cut);
+  return cut;
+}
+
+/* Is this crew available under the scenario's threshold? A what-if variant is judged at
+   the rate it is being tested at; real crews at their own rate. */
+const keptBy = (cut) => (c) => c.base_cost >= cut;
+
+export function thinFieldGlobal(crews, keepFraction, cutoff = thinCutoff(crews, keepFraction)) {
   if (keepFraction >= 1.0) return crews.slice();
-  const ranked = crews.slice().sort((a, b) => a.base_cost - b.base_cost);
-  return ranked.slice(Math.floor(ranked.length * (1 - keepFraction)));
+  return crews.filter(keptBy(cutoff));
+}
+
+/* What a keep share means for a real field, in crews and dollars — for labels. One
+   source for the Field card, the crew list and the Planner, so none of them re-derives
+   the thinning arithmetic. `cutoffRate` is the lowest hourly rate still available
+   (null when nobody is set aside). */
+export function fieldAvailability(crews, keepFraction) {
+  const real = crews.filter(c => !c.hypo);
+  const cut = thinCutoff(crews, keepFraction);
+  const kept = real.filter(keptBy(cut)).length;
+  const cutCrew = cut > -Infinity ? real.find(c => c.base_cost === cut) : null;
+  return { total: real.length, kept, setAside: real.length - kept,
+           cutoffRate: cutCrew ? cutCrew.rate : null };
 }
 
 /* ---------- The ONE competitive field (Model D) ----------
    Single source of truth for "who is available to fight a fire at this point,"
    shared by every ranking view (moat color/hover, zone sim, dropped incident) so
-   they can never disagree. Two independent ideas combine here:
+   they can never disagree. Two ideas combine here:
 
-   1. AVAILABILITY (PL thinning) — uses GLOBAL thinning (thinFieldGlobal, by base
-      cost/rate). The cheapest crews are committed elsewhere regardless of this
-      point. This must NOT be point-local: thinning competitors by cost-to-THIS-point
-      and then ranking by cost-to-THIS-point is circular and deletes exactly the
-      crews that beat the subject here, so an expensive crew false-ranks #1 across
-      huge areas (a $66 crew read #1 at PL3 where its true rank was ~#43). Global
-      thinning keeps the surviving set point-independent, so the rank reflects the
-      crew's REAL standing among who's actually available.
+   1. AVAILABILITY — the global rate threshold above (point-independent).
+   2. THE SUBJECT (Model D) — the analyzed crew is the question being asked ("if this
+      crew is available, where does it stand?") and is ALWAYS kept, even when its own
+      rate is below the threshold. With `selectedCrew` null the whole field is thinned
+      literally. The threshold is computed from the whole field INCLUDING the subject
+      (at its real rate), so who else survives never depends on which crew is selected.
 
-   2. THE SUBJECT (Model D) — the analyzed/selected crew is the hypothesis ("if I
-      dispatch THIS crew here") and is ALWAYS available: it is exempt from thinning
-      and prepended. (Matters for a CHEAP subject, which global thinning would
-      otherwise remove.) With `selectedCrew` null there is no hypothesis, so the
-      whole field is thinned literally.
-
-   `lat`/`lng` are accepted for signature stability but unused now that thinning is
-   global (the ranking caller still uses them to rank the returned field by cost). */
+   `lat`/`lng` are accepted for signature stability but unused (thinning is global). */
 export function competitiveField(allCrews, lat, lng, keepFraction, selectedCrew = null) {
   if (!selectedCrew) return thinFieldGlobal(allCrews, keepFraction);
-  const competitors = allCrews.filter(c => c.id !== selectedCrew.id);
-  const survivors = keepFraction >= 1.0 ? competitors : thinFieldGlobal(competitors, keepFraction);
-  return [selectedCrew, ...survivors]; // subject first so cost-ties resolve in its favor
+  const cut = thinCutoff(allCrews, keepFraction);
+  const survivors = allCrews.filter(c => c.id !== selectedCrew.id && (keepFraction >= 1.0 || c.base_cost >= cut));
+  return [selectedCrew, ...survivors];
 }
 
 /* ---------- Coverage competitive field (multi-subject, SET exemption) ----------
-   The single-crew moat exempts ONE subject (competitiveField above). The company-
-   coverage union evaluates a WHOLE SET of selected crews at once, so the subject set
-   is the entire selection: every selected crew is always available (exempt from PL
-   thinning) and every NON-selected crew is an external competitor thinned normally by
-   base cost (thinFieldGlobal). This makes `selected set === exemption set`:
-
-     • Deselecting a crew moves it OUT of the exempt set and INTO the thinnable
-       external field — it stops protecting/anchoring the union immediately, with no
-       same-company protection and no dependence on the full company roster.
-     • Selected crews stay put as the external field thins (PL rises), which is the
-       whole point of the view: watch when YOUR crews become competitive.
-
-   The set is point-INDEPENDENT (global thinning), so callers build it ONCE and rank
-   each subject over it by cost-to-point. keepFraction is already applied here, so the
-   per-cell ranking runs with no further thinning (keep = 1). Pure. */
-export function coverageCompetitiveField(selectedCrews, allCrews, keepFraction) {
+   The company-coverage union evaluates a whole SET of selected crews at once: every
+   selected crew is always available (exempt from thinning) and every non-selected crew
+   is thinned by the same global threshold as everywhere else (computed from the whole
+   field, so it matches the single-crew views). Deselecting a crew moves it into the
+   thinnable external field. The set is point-independent, so callers build it once and
+   rank over it with no further thinning (keep = 1). `cutoff` may be passed to pin the
+   threshold to a larger reference field (the Planner's Replace scenario removes crews
+   from the market but keeps the year's threshold). Pure. */
+export function coverageCompetitiveField(selectedCrews, allCrews, keepFraction, cutoff = thinCutoff(allCrews, keepFraction)) {
   const selectedIds = new Set(selectedCrews.map(c => c.id));
   const external = allCrews.filter(c => !selectedIds.has(c.id));
-  return [...selectedCrews, ...thinFieldGlobal(external, keepFraction)];
+  return [...selectedCrews, ...thinFieldGlobal(external, keepFraction, cutoff)];
+}
+
+/* Competition rank of a cost among a list of costs: 1 + how many are STRICTLY cheaper.
+   The contract settles exact cost ties by a chance drawing; the app does not simulate
+   the drawing. Every surface reports the best place a tied crew could draw and says how
+   many crews it is tied with, so one crew has one rank everywhere. */
+export function competitionRank(myCost, costs) {
+  let rank = 1, tied = 0;
+  for (const k of costs) { if (k < myCost) rank++; else if (k === myCost) tied++; }
+  return { rank, tied };
 }
 
 /* ---------- Incident ranking ----------
@@ -157,8 +199,16 @@ export function rankIncident(crews, lat, lng, plKey, timeFilter, selectedCrew = 
   });
 
   // Rank over the full cost ordering BEFORE hiding anything, so ranks match the moat.
+  // Competition ranking ("1 + strictly cheaper"): crews with exactly the same cost (same
+  // rate, same base) share a rank and carry `tied` = how many others share it. The
+  // contract breaks such ties by a drawing; the rank shown is the best a tied crew can draw.
   rows.sort((a, b) => a.cost - b.cost);
-  rows.forEach((r, i) => { r.rank = i + 1; });
+  for (let i = 0; i < rows.length; ) {
+    let j = i;
+    while (j + 1 < rows.length && rows[j + 1].cost === rows[i].cost) j++;
+    for (let k = i; k <= j; k++) { rows[k].rank = i + 1; rows[k].tied = j - i; }
+    i = j + 1;
+  }
 
   // Time filter hides unreachable crews from the list; it does NOT renumber ranks.
   if (timeFilter != null) rows = rows.filter(r => r.mobHours <= timeFilter);
@@ -226,14 +276,15 @@ export function bandScore(rank) {
 export function computeRankAtPoint(selectedCrew, lat, lng, allCrews, keepFraction) {
   const field = competitiveField(allCrews, lat, lng, keepFraction, selectedCrew); // subject first
   const myCost = costToPoint(selectedCrew, lat, lng);
-  let rank = 1, bestComp = null, bestCompCost = Infinity;
+  let rank = 1, tied = 0, bestComp = null, bestCompCost = Infinity;
   for (const c of field) {
     if (c.id === selectedCrew.id) continue; // skip the subject; rank it against competitors
     const cost = costToPoint(c, lat, lng);
     if (cost < myCost) rank++;
+    else if (cost === myCost) tied++;      // exact tie: shares the rank (see competitionRank)
     if (cost < bestCompCost) { bestCompCost = cost; bestComp = c; }
   }
-  return { rank, myCost, fieldSize: field.length, bestComp, bestCompCost };
+  return { rank, tied, myCost, fieldSize: field.length, bestComp, bestCompCost };
 }
 
 /* ============================================================
@@ -427,8 +478,12 @@ export function runZoneSimulation(selectedCrew, radiusMiles, allCrews, plKey) {
 }
 
 /* ---------- Rate sensitivity ---------- */
+/* A what-if copy of a crew at another rate. `_realBaseCost` remembers the crew's real
+   base cost so the availability threshold (thinCutoff) is computed from the real field:
+   testing a rate must not move who else is assumed available. */
 export function makeRateVariant(crew, testRate, overrides = {}) {
-  return { ...crew, rate: testRate, base_cost: baseCostFor(testRate), ...overrides };
+  return { ...crew, rate: testRate, base_cost: baseCostFor(testRate),
+           _realBaseCost: realBase(crew), ...overrides };
 }
 
 export function rateSensitivity(selectedCrew, testRate, radius, allCrews, plKey) {
@@ -446,7 +501,7 @@ export function rateSensitivity(selectedCrew, testRate, radius, allCrews, plKey)
     delta_top5:  (parseFloat(test.top5_pct)  - parseFloat(base.top5_pct)).toFixed(1),
     delta_win:   (parseFloat(test.win_pct)   - parseFloat(base.win_pct)).toFixed(1),
     delta_rank:  (parseFloat(test.avg_rank)  - parseFloat(base.avg_rank)).toFixed(1),
-    delta_base:  (testRate - selectedCrew.rate) * 20 * 14 * 8,
+    delta_base:  baseCostFor(testRate) - baseCostFor(selectedCrew.rate),
     // Rank among the OTHER crews at the test rate. Excluding the subject is
     // load-bearing: allCrews still holds the subject at its CURRENT rate, so a
     // raise (testRate > current) would otherwise count the subject's own old self
@@ -462,9 +517,11 @@ export function breakevenRate(selectedCrew, threatCrew, centerLat, centerLng) {
   if (!threatCrew) return null;
   const dThis   = haversine(selectedCrew.lat, selectedCrew.lng, centerLat, centerLng);
   const dThreat = haversine(threatCrew.lat, threatCrew.lng, centerLat, centerLng);
-  // cost(rate) = rate*20*14*8 + (rate*20/50)*d*2 = rate * (2240 + 0.8*d)
-  const threatCost = threatCrew.rate * (2240 + 0.8 * dThreat);
-  const myFactor   = 2240 + 0.8 * dThis;
+  // cost(rate) = rate × (crewSize·shiftHours·days + crewSize/speed·2·d) — linear in rate
+  const fixed = NICC.crewSize * NICC.rotation * NICC.hoursPerDay;
+  const perMile = NICC.crewSize / NICC.speed * 2;
+  const threatCost = threatCrew.rate * (fixed + perMile * dThreat);
+  const myFactor   = fixed + perMile * dThis;
   return threatCost / myFactor;
 }
 

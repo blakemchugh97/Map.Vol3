@@ -203,6 +203,11 @@ export function buildCompare(from, to) {
       median_rate_delta: median(r.deltas),            // BY CREW ID — kept for reference only
       // ---- rate ladder: the like-for-like company comparison ----
       ladder_from: lf, ladder_to: lt,
+      // Average rate per crew over EVERY crew the company fields that year, whichever id each
+      // carries (2026-12-18, JB: ids interchange, so a per-id change says nothing about a
+      // company; "assess all the crews from the company year over year").
+      mean_from: lf ? round(mean(lf.rates)) : null, mean_to: lt ? round(mean(lt.rates)) : null,
+      d_mean: lf && lt ? round(mean(lt.rates) - mean(lf.rates)) : null,
       d_min: dOf(lf, lt, 'min'), d_low: dOf(lf, lt, 'low'), d_median: dOf(lf, lt, 'median'),
       d_high: dOf(lf, lt, 'high'), d_max: dOf(lf, lt, 'max'), d_spread: dOf(lf, lt, 'spread'),
       // crews at or below the field's 25th-percentile rate / at or above its 75th, each year

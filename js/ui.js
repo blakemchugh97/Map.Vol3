@@ -6,17 +6,18 @@
 import {
   STATE, DATA, YEARS, PL_CONFIG, PL_SLIDER, HYPO_CONFIG, RATE_BOUNDS, ZONE_SIM,
   MOAT_CONFIG, DESERT_CONFIG, TIERS, WATCHES_CONFIG, effectiveKeepFraction, tierForRank,
-  setKeepFractionOverride, keepLabel,
+  setKeepFractionOverride, keepLabel, NICC, TIER_ORDER,
 } from './config.js';
 import {
   rankIncident, runZoneSimulation, rateSensitivity, breakevenRate,
   makeRateVariant, baseCostFor, zoneStats, gaccStats, selectCoverageCrews,
   auditMoatPoint, pointInGeometry, runChunked, bandScore, haversine,
+  fieldAvailability, thinFieldGlobal, isUSLand,
 } from './dispatch.js';
 import {
-  composeScenarioField, evalPlacement, rateGrid, headroomFromRows,
+  composeScenarioField, evalPlacement,
   premiumViability, candidateSites, nearestSites, crewCompetitiveCells,
-  redundancyFold,
+  redundancyFold, rankLimitsAt, shareAtRate, limitRate, localLeaders,
 } from './planner.js';
 import {
   externalThreatCushionCell, cushionLattice, cushionSummary, CUSHION_DEFAULTS,
@@ -46,6 +47,7 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* not
 const THEME_LS = 't2c_theme';                 // 'light' | 'dark'
 const PL_COLLAPSED_LS = 't2c_pl_collapsed';   // '1' | '0'
 const HOME_LS = 't2c_home_company';           // normalised company key (display preference)
+const GUIDE_SEEN_LS = 't2c_guide_seen';        // '1' once the Guide was opened or its pointer dismissed
 const DESERT_DOTS_LS = 't2c_desert_dots';     // 'tier' | 'gray' (display preference)
 
 /* ---------- screen-size helpers ----------
@@ -54,6 +56,7 @@ const DESERT_DOTS_LS = 't2c_desert_dots';     // 'tier' | 'gray' (display prefer
 const mqNarrow  = window.matchMedia('(max-width: 760px)');
 const mqCompact = window.matchMedia('(max-width: 1100px)');
 const isNarrow = () => mqNarrow.matches;
+const mqTablet  = window.matchMedia('(max-width: 900px)');   // tablet portrait: the map needs the width
 
 /* ---------- status messages ----------
    Short, self-dismissing notes in the top-right column (an aria-live region, so they are
@@ -95,7 +98,7 @@ const DOCK_META = {
   'detail-panel':   { label: () => (STATE.selectedCrew ? STATE.selectedCrew.id : 'Crew'), color: 'var(--accent)' },
   'company-panel':  { label: () => 'Company',     color: 'var(--home)' },
   'incident-panel': { label: () => 'Incident',    color: 'var(--gold)' },
-  'hypo-panel':     { label: () => 'Hypo DDL',    color: 'var(--violet)' },
+  'hypo-panel':     { label: () => 'Test crew',    color: 'var(--violet)' },
   'coverage-panel': { label: () => 'Coverage',    color: 'var(--accent)' },
   'planner-panel':  { label: () => 'Planner',     color: 'var(--violet)' },
   'ddp-panel':      { label: () => 'Shared base', color: 'var(--text-muted)' },
@@ -110,6 +113,7 @@ function dockOpenIds() { return DOCK_PANELS.filter(id => $(id) && !$(id).hidden)
 function dockActivate(id) {
   const p = $(id);
   if (!p || p.hidden || !DOCK_PANELS.includes(id)) return;
+  hideStart();
   dockSeen.add(id);
   dockActive = id;
   const i = dockOrder.indexOf(id);
@@ -126,6 +130,9 @@ function dockActivate(id) {
 function dockShow(id) {
   const p = $(id);
   if (!p || p.hidden || !DOCK_PANELS.includes(id)) return;
+  // A workspace or tool panel is opening: fold the Field card to its one-line summary so the
+  // panel gets the height (317 px at 1440). Not saved: the user's own choice stays as it was.
+  if (!$('pl-bar').classList.contains('collapsed')) setPlCollapsed(true, false);
   dockSeen.add(id);
   if (id === 'detail-panel' && dockActive === 'planner-panel' && !$('planner-panel').hidden) {
     if (!dockOrder.includes(id)) dockOrder.unshift(id);
@@ -149,6 +156,9 @@ function dockSync({ pulse = null } = {}) {
   if (!open.includes(dockActive)) dockActive = dockOrder[dockOrder.length - 1] || null;
   for (const id of DOCK_PANELS) { const p = $(id); if (p) p.classList.toggle('dock-off', !p.hidden && id !== dockActive); }
   const hadFocus = document.activeElement && document.activeElement.classList.contains('dock-tab');
+  const bar = $('dock-bar');
+  if (bar) bar.hidden = open.filter(id => id !== 'start-panel').length === 0;
+  $('app').classList.toggle('dock-has-panel', open.length > 0);   // third pass: phone hides the Local rates bar under a sheet
   tabs.hidden = open.length < 2;
   tabs.innerHTML = tabs.hidden ? '' : open.map(id =>
     `<button type="button" role="tab" class="dock-tab${id === pulse ? ' pulse' : ''}" data-dock="${id}" aria-selected="${id === dockActive}" aria-controls="${id}" tabindex="${id === dockActive ? 0 : -1}" style="--dt-c:${DOCK_META[id].color}"><span class="dt-label">${esc(DOCK_META[id].label())}</span></button>`).join('');
@@ -183,6 +193,51 @@ function wireDock() {
   for (const id of DOCK_PANELS) if ($(id)) mo.observe($(id), { attributes: true, attributeFilter: ['hidden'] });
   dockSync();
 }
+/* Panel size presets (third pass): three widths that snap, chosen from a radio group at the
+   top of the workspace. Expanded only where the map keeps room for the toolbar (≥ 1280 px);
+   on phones the same three choices set the sheet's height. Saved per browser. */
+const DOCK_SIZE_LS = 't2c_dock_size';
+const DOCK_SIZES = ['compact', 'standard', 'expanded'];
+let dockSize = 'standard';
+function dockSizeAllowed(size) {
+  return size !== 'expanded' || window.innerWidth >= 1280 || window.innerWidth <= 760;
+}
+function applyDockSize(size, { save = false } = {}) {
+  if (!DOCK_SIZES.includes(size)) size = 'standard';
+  if (save) dockSize = size;
+  const eff = dockSizeAllowed(size) ? size : 'standard';
+  const app = el('.app');
+  for (const s of DOCK_SIZES) app.classList.toggle('dock-' + s, s === eff);
+  document.querySelectorAll('#dock-size [data-size]').forEach(b => {
+    const ok = dockSizeAllowed(b.dataset.size);
+    b.setAttribute('aria-checked', String(b.dataset.size === eff));
+    b.tabIndex = b.dataset.size === eff ? 0 : -1;
+    b.setAttribute('aria-label', { compact: 'Compact', standard: 'Standard', expanded: 'Expanded' }[b.dataset.size] + ' panel size');
+    b.disabled = !ok;
+    b.title = { compact: 'Compact panel', standard: 'Standard panel', expanded: ok ? 'Expanded panel' : 'Expanded panel (needs a window at least 1280 px wide)' }[b.dataset.size];
+  });
+  if (save) lsSet(DOCK_SIZE_LS, size);
+  setTimeout(() => MapView.getMap() && MapView.getMap().invalidateSize(), 220);
+}
+function wireDockSize() {
+  const g = $('dock-size');
+  if (!g) return;
+  dockSize = lsGet(DOCK_SIZE_LS) || 'standard';
+  applyDockSize(dockSize);
+  g.addEventListener('click', (e) => { const b = e.target.closest('[data-size]'); if (b && !b.disabled) applyDockSize(b.dataset.size, { save: true }); });
+  g.addEventListener('keydown', (e) => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    e.preventDefault();
+    const allowed = DOCK_SIZES.filter(dockSizeAllowed);
+    const cur = allowed.indexOf(DOCK_SIZES.find(s => el('.app').classList.contains('dock-' + s)));
+    const j = Math.max(0, Math.min(allowed.length - 1, cur + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1)));
+    applyDockSize(allowed[j], { save: true });
+    const b = g.querySelector(`[data-size="${allowed[j]}"]`); if (b) b.focus();
+  });
+  let t = null;
+  window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(() => applyDockSize(dockSize), 150); });
+}
+
 /* Kept under its old name: the places that used to scroll a panel into view now show it. */
 function revealPanel(id) { dockShow(id); }
 
@@ -268,9 +323,13 @@ function showRadiusCircle() {
 let compareData = null;
 let compareMode = false;
 let compareSort = 'rate_delta';    // crew diff table sort key
+let compareOvOpen = true;          // third pass: the visual overview above the tabs (open by default)
+let compareFlashId = null;         // a top mover clicked in the overview: its row is flashed in Crew IDs
 let compareTab = 'companies';      // companies (rate ladder, the primary view) | crews (by id) | flux | zones
 let compareCoSort = 'count_to', compareCoDir = -1;   // companies table sort
 let compareCoOpen = null;          // company whose ladder chart is open, or null
+let compareCoView = 'chart';       // companies tab: 'chart' (average rate per crew, both years) | 'table' (the ladder table)
+let compareDbSort = 'change';      // chart order: 'change' (largest rise first) | 'rate' (cheapest now first) | 'crews' (most crews first)
 let compareIdFilter = 'stayed';    // crew-ID tab: 'stayed' (same company + base) | 'reassigned' | 'all'
 function getCompare() {
   return (compareData ||= buildCompare(DATA.crewsByYear[2025], DATA.crewsByYear[2026]));
@@ -308,15 +367,25 @@ async function init() {
   try {
     // Load BOTH contract years up front into SEPARATE frozen canonicals; they are
     // never merged into one competitive field. FY2026 is the default active year.
+    // 2026-11-30: each year is loaded and checked on its own. The active year must load; the
+    // other one only feeds the year switch and Compare, so if it fails the app still opens
+    // without those and says why (it used to stop on a missing FY2025 file).
     const loaded = await Promise.all(Object.entries(YEARS).map(async ([y, cfg]) => {
-      const res = await fetch(cfg.file);
-      if (!res.ok) throw new Error(`${cfg.file}: HTTP ${res.status}`);
-      return [Number(y), await res.json()];
+      try { return [Number(y), await fetchCrewFile(cfg.file), null]; }
+      catch (e) { return [Number(y), null, e.message]; }
     }));
-    for (const [y, crews] of loaded) loadYear(y, crews);
+    const active = loaded.find(([y]) => y === STATE.year);
+    if (!active || !active[1]) {
+      const why = active ? active[2] : 'no file is configured for it';
+      return showError('Failed to load crew data', `The ${YEARS[STATE.year].label} crew file ${why}. Nothing was changed. ${/could not be reached/.test(why) ? 'Serve the folder over HTTP (for example python3 -m http.server) and retry.' : 'Check or restore that file, then retry.'}`);
+    }
+    for (const [y, crews, err] of loaded) {
+      if (crews) loadYear(y, crews);
+      else missingYears.set(y, err);
+    }
     selectYear(STATE.year, { resetFilter: true });   // activate FY2026 (default)
   } catch (err) {
-    return showError('Failed to load crew data', `Crew data could not be fetched (${err.message}). Serve over HTTP (e.g. python3 -m http.server) and retry.`);
+    return showError('Failed to load crew data', `Crew data could not be loaded (${err.message}). Serve over HTTP (e.g. python3 -m http.server) and retry.`);
   }
 
   // Presentation preference only (never analysis state): restore the saved theme before
@@ -359,9 +428,25 @@ async function init() {
   wireResponsive();
   wireA11y();
   wireDock();
+  wireDockSize();
   wireTips();
+  hydrateTierLabels();
   fillPlShares();
   $('home-card').addEventListener('click', () => { const n = homeCompanyName(); if (n) openCompany(n); });
+  $('btn-start').addEventListener('click', toggleStart);
+  $('btn-guide').addEventListener('click', toggleStart);
+  $('guide-hint-open').addEventListener('click', showStart);
+  $('guide-hint-x').addEventListener('click', () => hideGuideHint(true));
+  $('op-cancel').addEventListener('click', cancelProgress);
+  document.querySelectorAll('.skip-link').forEach(a => a.addEventListener('click', (e) => {
+    e.preventDefault();
+    hideStart();
+    const id = a.getAttribute('href').slice(1);
+    if (id === 'search' && !STATE.sidebarOpen) toggleSidebar();
+    const t = $(id);
+    if (t && t.offsetParent !== null) t.focus();
+    else { const first = document.querySelector('#tool-groups button:not([hidden])'); if (first) first.focus(); }
+  }));
   await initImsrLive();   // IMSR-LIVE (removable): no-op unless IMSR_LIVE.enabled
   updatePlSummary();
   updateRateFill();
@@ -376,8 +461,120 @@ async function init() {
   $('splash').hidden = true;
   $('error-screen').hidden = true;   // the 8s watchdog may have shown "Still loading…" on a slow connection
   $('app').hidden = false;
+  noteMissingYears();
+  // 2026-12-18: the Guide (the old Start panel) no longer opens by itself. A first-time visitor
+  // gets one small pointer to it instead, gone for good once it is used or dismissed.
+  if (lsGet(GUIDE_SEEN_LS) !== '1' && !new URLSearchParams(location.search).has('nostart')) showGuideHint();
   window.__t2cBooted = true;
   MapView.invalidate();
+}
+
+/* ============================================================
+   Start panel (2026-11-30, second pass). The first screen was a map of dots and a toolbar
+   grouped by mechanism; a new user had no way to tell what the product answers or where to
+   begin. Each question opens the tool that answers it, already pointed at the home company.
+   It sits in the workspace column, gives way to any panel that opens, and comes back from the
+   brand title. Purely navigation: it computes nothing.
+   ============================================================ */
+function startQuestions() {
+  const home = homeCompanyName();
+  const homeShort = home ? plainCompany(home) : null;
+  const homeCrews = home ? DATA.crews.filter(isHomeCrew).sort((a, b) => a.rate - b.rate || a.id.localeCompare(b.id)) : [];
+  const first = homeCrews[0] || null;
+  const q = [];
+  if (home) q.push({ key: 'company', icon: '◧', t: `How does ${esc(homeShort)} stand?`, d: `Its ${homeCrews.length} crews, their rates against the field, and which of them are competitive anywhere.` });
+  q.push({ key: 'fire', icon: '◎', t: 'Who is cheapest at a fire?', d: 'Drop a pin (or click a live fire) to rank every available crew by cost to that point.' });
+  q.push({ key: 'crew', icon: '⌕', t: 'Look up a crew or a company', d: 'Search by crew ID, company or dispatch zone; open any crew to see where it is competitive.' });
+  if (home) q.push({ key: 'coverage', icon: '▦', t: `Where does ${esc(homeShort)} hold ground?`, d: 'The map area where its crews rank top-20; add a second company to see who holds what.' });
+  if (first) q.push({ key: 'rate', icon: '$', t: 'What if a crew changed its rate?', d: `How standing responds to a rate you choose, starting with ${esc(first.id)} (${fmtRate(first.rate)}/hr). Not a price recommendation.` });
+  if (first) q.push({ key: 'overlap', icon: '⧉', t: `Do ${esc(homeShort)}'s crews overlap?`, d: 'Which crews reach ground no sister crew reaches, and which share it.' });
+  if (compareAvailable()) q.push({ key: 'compare', icon: '⇄', t: 'What changed since FY2025?', d: 'Company rate ladders, crews that entered or left, and zone rate changes.' });
+  return { q, home, first };
+}
+function renderStart() {
+  const p = $('start-panel');
+  const { q } = startQuestions();
+  const n = DATA.crews.filter(c => !c.hypo).length;
+  const keep = effectiveKeepFraction(STATE.plKey);
+  const av = fieldAvailability(DATA.crews, keep);
+  p.innerHTML = `
+    <div class="panel-head">
+      <div>
+        <h2 id="start-title" class="panel-title">Guide: what do you want to know?</h2>
+      </div>
+      <div class="panel-head-btns"><button class="panel-close" data-start-close title="Close (Esc)" aria-label="Close the guide">×</button></div>
+    </div>
+    <div class="panel-body">
+      <p class="start-lede">Every crew on the rate sheet is ranked by the agreement’s cost formula: its hourly rate plus round-trip travel from its home base. A rank is a position on that cost list, <b>not a prediction of who gets an order</b>.</p>
+      <div class="start-grid">
+        ${q.map(x => `<button type="button" class="start-q" data-start="${x.key}"><span class="start-ic" aria-hidden="true">${x.icon}</span><span><b>${x.t}</b><span>${x.d}</span></span></button>`).join('')}
+      </div>
+      <div class="start-facts">
+        <div><span class="sf-k">Data</span><span>${YEARS[STATE.year].label} rate sheet, ${n} crews · locations geocoded from home-base addresses</span></div>
+        <div><span class="sf-k">Calculated</span><span>Ranking cost = rate × 20 × 14 × 8 + travel at 50 mph, straight-line miles (formula as quoted in the project brief)</span></div>
+        <div><span class="sf-k">Assumed</span><span>${keep >= 1 ? 'Every crew available (the default). Availability scenarios on the Field card are stress tests, not forecasts.' : `${av.setAside} crews under ${fmtRate(av.cutoffRate)}/hr treated as busy elsewhere (a stress test set on the Field card)`}</span></div>
+      </div>
+      <div class="start-foot">
+        <button type="button" class="link-btn" data-start="sources">Data sources and limits</button>
+      </div>
+    </div>`;
+  el('[data-start-close]', p).addEventListener('click', hideStart);
+  p.querySelectorAll('[data-start]').forEach(b => b.addEventListener('click', () => startGo(b.dataset.start)));
+}
+function syncGuideButtons(open) {
+  for (const id of ['btn-start', 'btn-guide']) { const b = $(id); if (b) b.setAttribute('aria-expanded', String(open)); }
+  const g = $('btn-guide'); if (g) g.classList.toggle('active', open);
+}
+function showStart() {
+  if (!DATA.crews) return;
+  hideGuideHint(true);
+  renderStart();
+  $('start-panel').hidden = false;
+  // the open workspace panels step back (their tabs stay, so the user can return)
+  for (const id of DOCK_PANELS) { const p = $(id); if (p && !p.hidden) p.classList.add('dock-off'); }
+  syncGuideButtons(true);
+}
+function hideStart() {
+  const p = $('start-panel');
+  if (!p || p.hidden) return;
+  p.hidden = true;
+  syncGuideButtons(false);
+  dockSync();
+}
+function toggleStart() { $('start-panel').hidden ? showStart() : hideStart(); }
+/* The one-time pointer to the Guide. `seen` also remembers it, so it never comes back. */
+function showGuideHint() { const h = $('guide-hint'); if (h) h.hidden = false; }
+function hideGuideHint(seen = false) {
+  const h = $('guide-hint');
+  if (h) h.hidden = true;
+  if (seen) lsSet(GUIDE_SEEN_LS, '1');
+}
+function startGo(key) {
+  const { home, first } = startQuestions();
+  hideStart();
+  if (key === 'company' && home) { openCompany(home); return runCompanyPosition(home); }
+  if (key === 'fire') { if (STATE.mode !== 'incident') toggleIncidentMode(); return; }
+  if (key === 'crew') {
+    if (!STATE.sidebarOpen) toggleSidebar();
+    return $('search').focus();
+  }
+  if (key === 'coverage') {
+    if (STATE.activeOverlay !== 'coverage') toggleCoverage();
+    if (!coverageCompanies().length && home) onCoverageCompany('A', home);
+    return;
+  }
+  if ((key === 'rate' || key === 'overlap') && first) {
+    selectCrew(first, { fly: true });
+    if (key === 'rate') { plannerTool = 'optimizer'; lastRateTool = 'optimizer'; }
+    else { plannerTool = 'redund'; plannerFocus = 'company'; plannerCoTool = 'audit'; }
+    return openPlanner(key === 'overlap' ? null : 'real');
+  }
+  if (key === 'compare') { if (!compareMode) toggleCompare(); return; }
+  if (key === 'sources') {
+    openModal('glossary');
+    const h = [...document.querySelectorAll('#glossary-body h2')].find(x => /Data sources/.test(x.textContent));
+    if (h) h.scrollIntoView({ block: 'start' });
+  }
 }
 
 function showError(title, msg) {
@@ -390,6 +587,34 @@ function showError(title, msg) {
 /* Build ONE year's FROZEN canonical dataset (+ frozen derived lookups + rate
    bounds). Called once per year at startup. The frozen crews/objects turn any
    accidental cross-year mutation into a throw rather than silently wrong numbers. */
+/* Fetch one year's crew file and check it is usable, with a reason a person can act on. */
+const missingYears = new Map();   // year -> why it could not be loaded
+async function fetchCrewFile(file) {
+  let res;
+  try { res = await fetch(file); }
+  catch { throw new Error(`(${file}) could not be reached`); }
+  if (!res.ok) throw new Error(`(${file}) ${res.status === 404 ? 'is missing' : `returned HTTP ${res.status}`}`);
+  let data;
+  try { data = JSON.parse(await res.text()); }
+  catch { throw new Error(`(${file}) is not valid JSON; it may be damaged or partly written`); }
+  if (!Array.isArray(data) || !data.length) throw new Error(`(${file}) contains no crews`);
+  const bad = data.findIndex(c => !c || typeof c.id !== 'string' || !Number.isFinite(c.rate) || !Number.isFinite(c.lat) || !Number.isFinite(c.lng));
+  if (bad >= 0) throw new Error(`(${file}) has a row without an id, rate or location (row ${bad + 1})`);
+  return data;
+}
+/* After boot: switch off what needs a year that did not load, and say so once. */
+function noteMissingYears() {
+  if (!missingYears.size) return;
+  for (const [y, why] of missingYears) {
+    const b = document.querySelector(`#year-bar .yr-btn[data-year="${y}"]`);
+    if (b) { b.disabled = true; b.title = `${YEARS[y].label} is not available: the file ${why}`; }
+    toast(`${YEARS[y].label} could not be loaded: the file ${why}. The map works with ${YEARS[STATE.year].label}; the year switch and Compare are off.`, { kind: 'warn', ms: 12000, key: `missing-${y}` });
+  }
+  const cmp = $('btn-compare');
+  if (cmp) { cmp.disabled = true; cmp.title = 'Compare needs both years; one could not be loaded'; }
+}
+const compareAvailable = () => !missingYears.size;
+
 function loadYear(year, rawCrews) {
   const crews = rawCrews.slice().sort((a, b) => a.rank - b.rank);
   const byId = {};
@@ -480,8 +705,7 @@ function applyYearBoundsToSlider() {
     rmin.value = STATE.rateFilter.min;
     rmax.value = STATE.rateFilter.max;
   }
-  if ($('rate-lo')) $('rate-lo').textContent = fmtRateShort(STATE.rateFilter.min);
-  if ($('rate-hi')) $('rate-hi').textContent = fmtRateShort(STATE.rateFilter.max);
+  if ($('rate-lo') && $('rate-hi')) writeRateReadout(STATE.rateFilter.min, STATE.rateFilter.max);
   updateRateFill();
 }
 /* "$51" for whole dollars, "$59.49" when the bound carries cents (tier chips set exact
@@ -496,7 +720,7 @@ function switchYear(year) {
   // What this switch is about to drop — reported afterwards, so nothing vanishes silently.
   const cleared = [];
   if (STATE.selectedCrew) cleared.push('selected crew');
-  if (STATE.hypoCrew) cleared.push('hypothetical DDL');
+  if (STATE.hypoCrew) cleared.push('test crew');
   if (STATE.activeOverlay) cleared.push(`${STATE.activeOverlay} overlay`);
   if (coverageSelectedIds.size) cleared.push('coverage selection');
   if (STATE.zoneFilter || STATE.gaccFilter) cleared.push('zone filter');
@@ -570,7 +794,7 @@ function resetCoverageSelection() {
 let compareSortDir = 1;   // 1 asc / -1 desc, paired with compareSort
 let compareShowMoves = false;  // Wave 2: draw FY25→FY26 DDP movement lines on the delta layer
 
-function toggleCompare() { compareMode ? exitCompareMode() : enterCompareMode(); }
+function toggleCompare() { if (!compareMode && !compareAvailable()) return; compareMode ? exitCompareMode() : enterCompareMode(); }
 
 function enterCompareMode() {
   compareMode = true;
@@ -610,6 +834,68 @@ const dInt = (n) => (n == null ? '—' : `<span class="${_dCls(n)}">${n > 0 ? '+
 const sInt = (n) => (n == null ? '—' : (n > 0 ? '+' : '') + n);
 const _tdot = (c) => `<span class="tdot" style="background:var(--${c})"></span>`;
 
+/* Third pass: Compare overview. Both years' rate distributions on one axis, the head counts
+   (each a way into its list), how the like-for-like slots moved, and the biggest movers. All
+   from buildCompare's own rows: held[].rate_from/rate_to + exited[].rate = the FY2025 field
+   (802), held[].rate_to + entered[].rate = FY2026 (880). Nothing new is computed about crews. */
+function compareOverviewHtml(c) {
+  const r25 = c.held.map(h => h.rate_from).concat(c.exited.map(x => x.rate));
+  const r26 = c.held.map(h => h.rate_to).concat(c.entered.map(x => x.rate));
+  const all = r25.concat(r26).sort((a, b) => a - b);
+  const lo = Math.floor(all[0]);
+  const hi = Math.max(lo + 6, Math.ceil(all[Math.floor(all.length * 0.98)]));   // top 2% go in an end bin
+  const nb = hi - lo + 1;
+  const bin = (v) => Math.min(nb - 1, Math.max(0, Math.floor(v) - lo));
+  const h25 = new Array(nb).fill(0), h26 = new Array(nb).fill(0);
+  r25.forEach(v => h25[bin(v)]++); r26.forEach(v => h26[bin(v)]++);
+  const max = Math.max(...h25, ...h26);
+  const W = 360, H = 70, bw = W / nb;
+  const bars = h26.map((n, i) => {
+    const label = i === nb - 1 ? `$${lo + i}+` : `$${lo + i}–${lo + i}.99`;
+    const y26 = H - n / max * H, y25 = H - h25[i] / max * H;
+    return `<g class="cmp-hbin"><title>${label}: FY2025 ${h25[i]} · FY2026 ${n} crews</title>
+      <rect x="${(i * bw + 1).toFixed(1)}" y="${y26.toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${(H - y26).toFixed(1)}" class="h26"/>
+      <rect x="${(i * bw + 1).toFixed(1)}" y="${y25.toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${(H - y25).toFixed(1)}" class="h25" vector-effect="non-scaling-stroke"/>
+      <rect x="${(i * bw).toFixed(1)}" y="0" width="${bw.toFixed(1)}" height="${H}" fill="transparent"/></g>`;
+  }).join('');
+  const mid = Math.round((lo + hi) / 2);
+  const ticks = [lo, mid, hi].map((v, k) =>
+    `<text x="${k === 0 ? 0 : k === 1 ? ((mid - lo + 0.5) * bw).toFixed(1) : W}" y="${H + 12}" text-anchor="${k === 0 ? 'start' : k === 1 ? 'middle' : 'end'}">$${v}${k === 2 ? '+' : ''}</text>`).join('');
+  const med = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2; };
+  const m25 = med(r25), m26 = med(r26);
+  // 2026-12-18 (JB): crew IDs interchange, so the headline change is per COMPANY: the average
+  // rate of every crew it fields, FY2025 against FY2026. The by-ID lists stay as tabs.
+  const both = c.companyRollup.filter(r => r.d_mean != null);
+  const up = both.filter(r => r.d_mean > 0.004), down = both.filter(r => r.d_mean < -0.004), flat = both.length - up.length - down.length;
+  const pct = (n) => both.length ? (n / both.length * 100) : 0;
+  const movers = (list, sign) => list.slice().sort((x, y) => sign * (y.d_mean - x.d_mean)).slice(0, 3).map(r =>
+    `<button type="button" class="cmp-mover ${sign > 0 ? 'up' : 'down'}" data-cmpco="${esc(r.company)}" title="${esc(r.company)} · ${r.count_from} → ${r.count_to} crews · average rate per crew $${r.mean_from.toFixed(2)} → $${r.mean_to.toFixed(2)} · opens its rate ladder"><b>${esc(plainCompany(r.company))}</b> ${sign > 0 ? '+' : '−'}$${Math.abs(r.d_mean).toFixed(2)}</button>`).join('');
+  const chip = (go, n, label, title) => `<button type="button" class="cmp-ovchip" data-cmpchip="${go}" title="${title}"><b>${n}</b> ${label}</button>`;
+  return `<details class="cmp-ov"${compareOvOpen ? ' open' : ''}>
+    <summary>Overview <span class="hint">· median ${fmtRate(m25)} → ${fmtRate(m26)} · field ${c.counts.from} → ${c.counts.to}</span></summary>
+    <div class="cmp-ov-body">
+      <div class="cmp-ov-chips">
+        ${chip('stayed', c.counts.stayed, 'same slot', 'Crew IDs with the same company at the same home base in both years: the only like-for-like rate changes. Opens Crew IDs.')}
+        ${chip('reassigned', c.counts.reassigned, 're-used IDs', 'Crew IDs now with another company or based elsewhere. Opens Crew IDs.')}
+        ${chip('flux', c.counts.entered, 'entered', 'FY2026 only. Opens Entered / Exited.')}
+        ${chip('flux', c.counts.exited, 'exited', 'FY2025 only. Opens Entered / Exited.')}
+      </div>
+      <div class="cmp-ov-hist">
+        <div class="cmp-ov-lbl">Rates, both years <span class="cmp-key k25"></span>FY2025 <span class="cmp-key k26"></span>FY2026</div>
+        <svg viewBox="0 -2 ${W} ${H + 16}" role="img" aria-label="Rate distribution, FY2025 ${r25.length} crews (median ${fmtRate(m25)}) and FY2026 ${r26.length} crews (median ${fmtRate(m26)}), $1 bins from $${lo} to $${hi} and up">${bars}${ticks}</svg>
+      </div>
+      <div class="cmp-ov-slot">
+        <div class="cmp-ov-lbl" title="Each company's average hourly rate over every crew it fields in a year, whichever ID each crew carries. ${both.length} companies appear in both years.">Companies in both years (${both.length}): average rate per crew</div>
+        <div class="cmp-ov-bar" role="img" aria-label="${up.length} pricier, ${flat} unchanged, ${down.length} cheaper">
+          <i class="up" style="width:${pct(up.length).toFixed(1)}%"></i><i class="flat" style="width:${pct(flat).toFixed(1)}%"></i><i class="down" style="width:${pct(down.length).toFixed(1)}%"></i>
+        </div>
+        <div class="cmp-ov-legend"><span><span class="cmp-sw sw-red"></span>${up.length} pricier</span><span>${flat} unchanged</span><span><span class="cmp-sw sw-green"></span>${down.length} cheaper</span></div>
+      </div>
+      ${up.length || down.length ? `<div class="cmp-ov-movers"><span class="cmp-ov-lbl" title="Change in a company's average rate per crew, all of its crews counted">Largest company moves</span> ${movers(up, 1)} ${movers(down, -1)}</div>` : ''}
+    </div>
+  </details>`;
+}
+
 function renderComparePanel() {
   const c = getCompare();
   const body = compareTab === 'flux' ? cmpFluxHtml(c)
@@ -618,17 +904,23 @@ function renderComparePanel() {
     : cmpCrewsHtml(c);
   const tab = (id, label) => `<button class="cmp-tab${compareTab === id ? ' active' : ''}" data-ctab="${id}">${label}</button>`;
   const panel = $('compare-panel');
+  // The companies tab scrolls as one page (chart or table under the whole-field strip); keep
+  // the reader's place when a click redraws the panel.
+  const prevBody = el('.cmp-body', panel);
+  const keepScroll = prevBody && panel.dataset.ctab === `${compareTab}/${compareCoView}` ? prevBody.scrollTop : 0;
+  panel.dataset.ctab = `${compareTab}/${compareCoView}`;
   panel.innerHTML = `
     <div class="panel-head">
       <div>
         <div class="panel-title">⇄ FY2025 → FY2026 compare</div>
-        <div class="panel-sub">Read-only · companies compared by rate ladder, not crew ID · field grew ${c.counts.from} → ${c.counts.to}</div>
+        <div class="panel-sub">Read-only · companies compared by rate ladder, not crew ID · field ${c.counts.from} → ${c.counts.to} · <span title="FY2026 comes from the 2026 rate sheet. FY2025 is an earlier build whose source file is not in this copy; see Help, Data sources.">FY2025 data: earlier build, source not in this copy</span></div>
       </div>
       <div class="panel-head-btns">
         <button class="panel-min" data-min title="Minimize">–</button>
         <button class="panel-close" data-pc="compare-panel" title="Close (Esc)">×</button>
       </div>
     </div>
+    ${compareOverviewHtml(c)}
     <div class="cmp-tabs">
       ${tab('companies', `Companies · rate ladder · ${c.companyRollup.length}`)}
       ${tab('crews', `Crew IDs · ${c.counts.held}`)}
@@ -642,9 +934,35 @@ function renderComparePanel() {
       <span class="cmp-sw sw-slot"></span> re-used ID
       <span class="cmp-sw sw-ring"></span> entered
       <span class="cmp-sw sw-ghost"></span> exited
-      <label class="cmp-moves" title="Dashed gold lines from each moved crew's FY2025 DDP to its FY2026 DDP"><input type="checkbox" id="cmp-moves-cb"${compareShowMoves ? ' checked' : ''}> DDP moves · ${c.held.filter(h => h.ddp_moved).length}</label></div>
-    <div class="panel-body cmp-body">${body}</div>`;
+      <label class="cmp-moves" title="Dashed gold lines from each moved crew's FY2025 home base to its FY2026 home base"><input type="checkbox" id="cmp-moves-cb"${compareShowMoves ? ' checked' : ''}> Show home-base moves · ${c.held.filter(h => h.ddp_moved).length}</label></div>
+    <div class="panel-body cmp-body${compareTab === 'companies' ? ' cmp-scroll' : ''}">${body}</div>`;
+  if (keepScroll) el('.cmp-body', panel).scrollTop = keepScroll;
   panel.querySelectorAll('.cmp-tab').forEach(b => b.addEventListener('click', () => setCompareTab(b.dataset.ctab)));
+  const ov = el('details.cmp-ov', panel);
+  if (ov) ov.addEventListener('toggle', () => { compareOvOpen = ov.open; });
+  panel.querySelectorAll('[data-cmpchip]').forEach(b => b.addEventListener('click', () => {
+    const k = b.dataset.cmpchip;
+    if (k === 'flux') compareTab = 'flux'; else { compareTab = 'crews'; compareIdFilter = k; }
+    renderComparePanel();
+  }));
+  panel.querySelectorAll('[data-cmpgo]').forEach(b => b.addEventListener('click', () => {
+    const h = getCompare().held.find(x => x.id === b.dataset.cmpgo);
+    if (!h) return;
+    MapView.panTo(h.lat, h.lng);
+    compareTab = 'crews'; compareIdFilter = 'stayed'; compareFlashId = h.id;
+    renderComparePanel();
+    const tr = el(`tr[data-cid="${CSS.escape(h.id)}"]`, panel);
+    if (tr) tr.scrollIntoView({ block: 'center' });
+    compareFlashId = null;                          // flash once, not on every later redraw
+  }));
+  panel.querySelectorAll('[data-cmpco]').forEach(b => b.addEventListener('click', () => {
+    compareTab = 'companies'; compareCoOpen = b.dataset.cmpco;
+    renderComparePanel();
+    const row = [...panel.querySelectorAll('[data-co]')].find(x => x.dataset.co === compareCoOpen);
+    if (row) row.scrollIntoView({ block: 'center' });
+  }));
+  panel.querySelectorAll('[data-coview]').forEach(b => b.addEventListener('click', () => { compareCoView = b.dataset.coview; renderComparePanel(); }));
+  panel.querySelectorAll('[data-dbsort]').forEach(b => b.addEventListener('click', () => { compareDbSort = b.dataset.dbsort; renderComparePanel(); }));
   const movesCb = el('#cmp-moves-cb', panel);
   if (movesCb) movesCb.addEventListener('change', () => {
     compareShowMoves = movesCb.checked;
@@ -657,13 +975,14 @@ function renderComparePanel() {
     renderComparePanel();
   }));
   const openCo = (tr) => { if (!tr) return; compareCoOpen = compareCoOpen === tr.dataset.co ? null : tr.dataset.co; renderComparePanel(); };
-  panel.querySelectorAll('tr[data-co]').forEach(tr => {
+  panel.querySelectorAll('tr[data-co], .cmp-db-row[data-co]').forEach(tr => {
+    if (tr.tagName === 'BUTTON') return void tr.addEventListener('click', () => openCo(tr));
     tr.addEventListener('click', () => openCo(tr));
     tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openCo(tr); } });
   });
   panel.querySelectorAll('[data-idf]').forEach(b => b.addEventListener('click', () => { compareIdFilter = b.dataset.idf; renderComparePanel(); }));
   // a re-render rebuilds the table: keep the opened company in view
-  const openRow = compareCoOpen && [...panel.querySelectorAll('tr[data-co]')].find(tr => tr.dataset.co === compareCoOpen);
+  const openRow = compareCoOpen && [...panel.querySelectorAll('[data-co]')].find(tr => tr.dataset.co === compareCoOpen);
   if (openRow && compareTab === 'companies') openRow.scrollIntoView({ block: 'nearest' });
   el('[data-pc]', panel).addEventListener('click', exitCompareMode);
   wireMinimize(panel);
@@ -688,7 +1007,7 @@ function cmpCrewsHtml(c) {
     const slot = r.stayed ? '<span class="cmp-same">same crew slot</span>'
       : !r.company_same ? '<span class="cmp-moved" title="This ID belongs to a different company in FY2026">other company</span>'
       : `<span class="cmp-moved" title="Same company, but the ID is based ${r.miles_moved} mi from where it was in FY2025">moved base</span>`;
-    return `<tr class="${r.stayed ? '' : 'cmp-reused'}">
+    return `<tr class="${r.stayed ? '' : 'cmp-reused'}${compareFlashId === r.id ? ' cmp-flash' : ''}" data-cid="${esc(r.id)}">
       <td>${esc(r.id)}</td>
       <td>${slot}</td>
       <td class="t-company">${company}</td>
@@ -714,7 +1033,7 @@ function cmpCrewsHtml(c) {
           <th>ID</th><th>Slot</th><th>Company (FY2026)</th><th class="num">Rate '25→'26</th>
           ${sh('rate_delta', 'Δ$')}${sh('rate_pct_delta', 'Δ%')}
           <th class="num">Rank '25→'26</th>${sh('rank_delta', 'ΔRank')}
-          <th>Tier</th><th>Zone</th>${sh('miles_moved', 'DDP move')}
+          <th>Tier</th><th>Zone</th>${sh('miles_moved', 'Base moved')}
         </tr></thead>
         <tbody>${body}</tbody>
       </table>
@@ -767,29 +1086,32 @@ function ladderSvg(a, b) {
     <text x="${W - R}" y="${H - 5}" text-anchor="end" class="cl-tick">priciest crews</text>
   </svg>`;
 }
-function cmpCompanyDetail(r) {
+function cmpCompanyDetail(r, asRow = true) {
   const lf = r.ladder_from, lt = r.ladder_to;
   const share = (n, of) => (of ? `${n} of ${of} (${Math.round(n / of * 100)}%)` : '—');
   const renamed = r.names_from.filter(n => n !== r.company);
   const idLine = r.id_held
     ? `The <b>${r.id_held}</b> crew ID${r.id_held === 1 ? '' : 's'} this company kept changed by <b>$${r.id_mean_abs.toFixed(2)}</b> on average; its ladder moved <b>$${(r.ladder_gap ?? 0).toFixed(2)}</b> per position.${r.reshuffled ? ' <span class="cmp-flag">IDs re-issued</span> The per-ID changes overstate what happened: the company gave its IDs different rates.' : ''}`
     : 'No crew ID is held by this company in both years.';
-  return `<tr class="cmp-ladder-row"><td colspan="7">
+  return `${asRow ? '<tr class="cmp-ladder-row"><td colspan="7">' : '<div class="cmp-ladder-box">'}
     <div class="cmp-ladder">
       <div class="cmp-ladder-chart">${ladderSvg(lf ? lf.rates : [], lt ? lt.rates : [])}
         <div class="cmp-ladder-key"><span><i class="k-from"></i>FY2025 · ${lf ? lf.n : 0} crews</span><span><i class="k-to"></i>FY2026 · ${lt ? lt.n : 0} crews</span></div></div>
       <div class="cmp-ladder-text">
+        ${lf && lt ? `<div>Average rate per crew <b>$${cmpMoney(r.mean_from)}</b> → <b>$${cmpMoney(r.mean_to)}</b> ${dNum(r.d_mean)} · every crew counted</div>` : ''}
         ${lf && lt ? `<div>Range <b>$${cmpMoney(lf.min)}–$${cmpMoney(lf.max)}</b> → <b>$${cmpMoney(lt.min)}–$${cmpMoney(lt.max)}</b> · spread $${cmpMoney(lf.spread)} → $${cmpMoney(lt.spread)}</div>` : `<div>${lt ? 'New in FY2026' : 'Not in FY2026'} — nothing to compare.</div>`}
         <div>In the field's cheapest quarter: <b>${share(r.cheap_from, r.count_from)}</b> → <b>${share(r.cheap_to, r.count_to)}</b></div>
         <div>In the field's priciest quarter: <b>${share(r.pricey_from, r.count_from)}</b> → <b>${share(r.pricey_to, r.count_to)}</b></div>
         <div class="hint">${idLine}</div>
         ${renamed.length ? `<div class="hint">FY2025 name: ${renamed.map(esc).join(' · ')}</div>` : ''}
       </div>
-    </div></td></tr>`;
+    </div>${asRow ? '</td></tr>' : '</div>'}`;
 }
 function cmpCompaniesHtml(c) {
   const val = (r) => (compareCoSort === 'company' ? r.company : r[compareCoSort]);
+  const hk = homeKey, isHome = (r) => hk && companyKey(r.company) === hk;
   const rows = [...c.companyRollup].sort((a, b) => {
+    if (isHome(a) !== isHome(b)) return isHome(a) ? -1 : 1;   // the home company stays on top
     const x = val(a), y = val(b);
     if (x == null && y == null) return a.company.localeCompare(b.company);
     if (x == null) return 1;            // companies with nothing to compare go last, either direction
@@ -803,8 +1125,8 @@ function cmpCompaniesHtml(c) {
     const check = r.reshuffled
       ? `<span class="cmp-flag" title="By crew ID these crews changed $${r.id_mean_abs.toFixed(2)} on average; the rate ladder moved only $${r.ladder_gap.toFixed(2)} per position. The company re-issued its IDs across its rates.">IDs re-issued</span>`
       : r.id_held ? `<span class="hint" title="Mean change by crew ID for the ${r.id_held} IDs this company kept, against the ladder's mean change per position">ID $${r.id_mean_abs.toFixed(2)} · ladder $${(r.ladder_gap ?? 0).toFixed(2)}</span>` : '<span class="hint">—</span>';
-    return `<tr class="clickable${open ? ' me' : ''}" data-co="${esc(r.company)}" tabindex="0" aria-expanded="${open}">
-      <td class="t-company" title="${esc(r.company)}">${esc(r.company)}${state}</td>
+    return `<tr class="clickable${open ? ' me' : ''}${isHome(r) ? ' home' : ''}" data-co="${esc(r.company)}" tabindex="0" aria-expanded="${open}">
+      <td class="t-company" title="${esc(r.company)}">${isHome(r) ? '<span class="home-dot" aria-hidden="true"></span>' : ''}${esc(r.company)}${state}</td>
       <td class="num">${r.count_from} → ${r.count_to}</td>
       <td class="num">${ladderCell(lf, lt, 'low', r.d_low)}</td>
       <td class="num">${ladderCell(lf, lt, 'median', r.d_median)}</td>
@@ -813,11 +1135,42 @@ function cmpCompaniesHtml(c) {
       <td>${check}</td>
     </tr>${open ? cmpCompanyDetail(r) : ''}`;
   }).join('');
-  const field = c.fieldLadder.filter(f => f.p > 0 && f.p < 1).map(f =>
-    `<span><span class="cmp-field-l">${f.label}</span> $${f.from.toFixed(2)} → $${f.to.toFixed(2)} ${dNum(f.delta)}</span>`).join('');
+  const hr = rows.find(isHome);
+  const homeLine = !hr ? '' : !hr.ladder_from
+    ? `<div class="incident-home"><span class="home-dot" aria-hidden="true"></span><span><b>${esc(plainCompany(hr.company))}</b> is new in FY2026 (${hr.count_to} crews); there is no FY2025 ladder to compare.</span></div>`
+    : !hr.ladder_to
+    ? `<div class="incident-home"><span class="home-dot" aria-hidden="true"></span><span><b>${esc(plainCompany(hr.company))}</b> had ${hr.count_from} crews in FY2025 and none in FY2026.</span></div>`
+    : `<div class="incident-home"><span class="home-dot" aria-hidden="true"></span><span><b>${esc(plainCompany(hr.company))}</b>: ${hr.count_from} → ${hr.count_to} crews; average rate per crew $${hr.mean_from.toFixed(2)} → $${hr.mean_to.toFixed(2)} (${dNum(hr.d_mean)}); median $${hr.ladder_from.median.toFixed(2)} → $${hr.ladder_to.median.toFixed(2)} (${dNum(hr.d_median)}); crews in the field’s cheapest quarter ${hr.cheap_from} → ${hr.cheap_to}.</span></div>`;
+  // Whole field, read at five positions of the rate ladder: one dumbbell per position
+  // (2026-12-18, JB: "a more visual representation of this would be nice").
+  const fpts = c.fieldLadder.filter(f => f.p > 0 && f.p < 1);
+  const fLo = Math.min(...fpts.map(f => Math.min(f.from, f.to))), fHi = Math.max(...fpts.map(f => Math.max(f.from, f.to)));
+  const fPad = (fHi - fLo) * 0.06 || 1, fx = (v) => ((v - (fLo - fPad)) / (fHi - fLo + 2 * fPad) * 100).toFixed(2);
+  const dbMarks = (x, from, to, d) => `${from != null && to != null ? `<i class="seg ${d > 0.004 ? 'up' : d < -0.004 ? 'down' : 'flat'}" style="left:${Math.min(x(from), x(to))}%;width:${Math.abs(x(to) - x(from)).toFixed(2)}%"></i>` : ''}${from != null ? `<i class="d25" style="left:${x(from)}%"></i>` : ''}${to != null ? `<i class="d26 ${d == null ? 'solo' : d > 0.004 ? 'up' : d < -0.004 ? 'down' : 'flat'}" style="left:${x(to)}%"></i>` : ''}`;
+  const field = `<div class="cmp-db cmp-db-field" role="img" aria-label="${esc(fpts.map(f => `${f.label} $${f.from.toFixed(2)} to $${f.to.toFixed(2)}`).join('; '))}">
+      ${fpts.map(f => `<div class="cmp-db-line"><span class="cmp-db-name">${f.label}</span><span class="cmp-db-track">${dbMarks(fx, f.from, f.to, f.delta)}</span><span class="cmp-db-val">$${f.from.toFixed(2)} → $${f.to.toFixed(2)} <b class="cmp-d">${dNum(f.delta)}</b></span></div>`).join('')}
+    </div>`;
+  const viewSeg = `<div class="cmp-co-bar">
+      <div class="seg seg-sm" role="group" aria-label="Show companies as a chart or a table">
+        <button type="button" class="seg-btn${compareCoView === 'chart' ? ' active' : ''}" data-coview="chart">Chart</button>
+        <button type="button" class="seg-btn${compareCoView === 'table' ? ' active' : ''}" data-coview="table">Table</button>
+      </div>
+      ${compareCoView === 'chart' ? `<span class="cmp-co-sortl">Order</span><div class="seg seg-sm" role="group" aria-label="Order of the companies">
+        <button type="button" class="seg-btn${compareDbSort === 'change' ? ' active' : ''}" data-dbsort="change" title="Largest rise in average rate at the top, largest cut at the bottom">Change</button>
+        <button type="button" class="seg-btn${compareDbSort === 'rate' ? ' active' : ''}" data-dbsort="rate" title="Lowest FY2026 average rate first">Rate now</button>
+        <button type="button" class="seg-btn${compareDbSort === 'crews' ? ' active' : ''}" data-dbsort="crews" title="Most FY2026 crews first">Crews</button>
+      </div>` : ''}
+      ${compareCoView === 'chart' ? infoDot('Companies chart', 'Each line is one company: its <b>average hourly rate per crew</b> in FY2025 (open dot) and FY2026 (filled dot), with every crew it fields counted. Which ID carries which rate plays no part. The dashed line is the FY2026 field median. The axis covers the middle of the field; a company beyond it is pinned to the edge with a faded marker, and the figures on the right are exact. Click a company for its full rate ladder.') : ''}
+      <span class="cmp-db-key"><i class="d25"></i>FY2025 <i class="d26 down"></i>FY2026 lower <i class="d26 up"></i>FY2026 higher</span>
+    </div>`;
+  const head = `
+    ${homeLine}
+    <div class="cmp-field" title="The whole field's rate ladder in each year, read at the same positions"><span class="cmp-field-h">Whole field</span>${field}</div>
+    ${viewSeg}`;
+  if (compareCoView === 'chart') return head + cmpCompaniesChart(c, isHome);
   return `
     <div class="cmp-note"><b>Compared by rate ladder, not by crew ID.</b> Each company's rates are sorted in each year and set side by side: the average of its <b>cheapest third</b>, its <b>median</b> and the average of its <b>priciest third</b>. Which ID carries which rate plays no part. Green = lower rate. Click a company for its ladder.</div>
-    <div class="cmp-field" title="The whole field's rate ladder in each year, read at the same positions"><span class="cmp-field-h">Whole field</span>${field}</div>
+    ${head}
     <div class="cmp-table-wrap">
       <table class="dtable cmp-table cmp-co-table">
         <thead><tr>
@@ -827,10 +1180,51 @@ function cmpCompaniesHtml(c) {
           ${sh('d_median', 'Median', 'The company’s median crew rate, each year')}
           ${sh('d_high', 'Priciest third', 'Average rate of the priciest third of the company’s crews, each year')}
           ${sh('cheap_to', 'In field’s cheapest ¼', 'How many of the company’s crews are at or below the field’s 25th-percentile rate, each year')}
-          <th title="How the by-crew-ID reading compares with the ladder">Crew-ID check</th>
+          <th title="How the by-crew-ID reading compares with the ladder">By crew ID</th>
         </tr></thead>
         <tbody>${body}</tbody>
       </table>
+    </div>`;
+}
+
+/* Companies as a dumbbell chart (2026-12-18): one line per company, its average rate per crew
+   in FY2025 (grey dot) and FY2026 (coloured dot) on one dollar axis. EVERY crew the company
+   fields counts, whichever ID it carries. Click a line for the company's full rate ladder. */
+function cmpCompaniesChart(c, isHome) {
+  const all = c.companyRollup;
+  const vals = all.flatMap(r => [r.mean_from, r.mean_to]).filter(v => v != null);
+  // The axis covers the middle 92% of the values (a $48 and an $89 company would squeeze every
+  // other line into a few pixels). A value beyond it is pinned to the edge and drawn as an
+  // open marker; the figures on the right are always exact.
+  const sv = vals.slice().sort((a, b) => a - b), qv = (p) => sv[Math.min(sv.length - 1, Math.max(0, Math.round(p * (sv.length - 1))))];
+  const lo = Math.floor(qv(0.04)) - 1, hi = Math.ceil(qv(0.96)) + 1;
+  const x = (v) => (Math.min(1, Math.max(0, (v - lo) / (hi - lo))) * 100).toFixed(2);
+  const off = (v) => (v < lo || v > hi ? ' off' : '');
+  const key = (r) => compareDbSort === 'rate' ? (r.mean_to ?? Infinity) : compareDbSort === 'crews' ? -r.count_to : -(r.d_mean ?? -Infinity);
+  const both = all.filter(r => r.d_mean != null).sort((a, b) => (isHome(b) - isHome(a)) || key(a) - key(b) || a.company.localeCompare(b.company));
+  const oneYear = all.filter(r => r.d_mean == null).sort((a, b) => (a.mean_to == null) - (b.mean_to == null) || (b.count_to + b.count_from) - (a.count_to + a.count_from) || a.company.localeCompare(b.company));
+  const step = (hi - lo) > 24 ? 10 : (hi - lo) > 12 ? 5 : 2;
+  const ticks = []; for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks.push(v);
+  const med = c.fieldLadder.find(f => f.p === 0.5);
+  const grid = ticks.map(v => `<i class="tick" style="left:${x(v)}%"></i>`).join('') + (med ? `<i class="med" style="left:${x(med.to)}%" title="Field median, FY2026: $${med.to.toFixed(2)}"></i>` : '');
+  const marks = (r) => `${r.mean_from != null && r.mean_to != null ? `<i class="seg ${r.d_mean > 0.004 ? 'up' : r.d_mean < -0.004 ? 'down' : 'flat'}" style="left:${Math.min(x(r.mean_from), x(r.mean_to))}%;width:${Math.abs(x(r.mean_to) - x(r.mean_from)).toFixed(2)}%"></i>` : ''}${r.mean_from != null ? `<i class="d25${off(r.mean_from)}" style="left:${x(r.mean_from)}%"></i>` : ''}${r.mean_to != null ? `<i class="d26 ${r.d_mean == null ? 'solo' : r.d_mean > 0.004 ? 'up' : r.d_mean < -0.004 ? 'down' : 'flat'}${off(r.mean_to)}" style="left:${x(r.mean_to)}%"></i>` : ''}`;
+  const line = (r) => {
+    const open = compareCoOpen === r.company;
+    const state = r.mean_from == null ? ' <span class="cmp-enter">new</span>' : r.mean_to == null ? ' <span class="cmp-exit">left</span>' : '';
+    const val = r.d_mean != null ? `$${r.mean_from.toFixed(2)} → $${r.mean_to.toFixed(2)} <b class="cmp-d">${dNum(r.d_mean)}</b>`
+      : r.mean_to != null ? `$${r.mean_to.toFixed(2)}` : `$${r.mean_from.toFixed(2)} <span class="hint">in FY2025</span>`;
+    return `<button type="button" class="cmp-db-line cmp-db-row${open ? ' me' : ''}${isHome(r) ? ' home' : ''}" data-co="${esc(r.company)}" aria-expanded="${open}" title="${esc(r.company)} · ${r.count_from} → ${r.count_to} crews · click for its rate ladder">
+        <span class="cmp-db-name">${isHome(r) ? '<span class="home-dot" aria-hidden="true"></span>' : ''}<span class="nm">${esc(plainCompany(r.company))}</span>${state}<span class="n">${r.count_from}→${r.count_to}</span></span>
+        <span class="cmp-db-track">${grid}${marks(r)}</span>
+        <span class="cmp-db-val">${val}</span>
+      </button>${open ? cmpCompanyDetail(r, false) : ''}`;
+  };
+  const up = both.filter(r => r.d_mean > 0.004).length, down = both.filter(r => r.d_mean < -0.004).length;
+  return `
+    <div class="cmp-db cmp-db-co">
+      <div class="cmp-db-line cmp-db-axis" aria-hidden="true"><span class="cmp-db-name">Company · crews ’25→’26</span><span class="cmp-db-track">${ticks.map(v => `<span class="tl" style="left:${x(v)}%">$${v}</span>`).join('')}</span><span class="cmp-db-val">Average rate per crew</span></div>
+      ${both.map(line).join('')}
+      ${oneYear.length ? `<div class="cmp-db-sep">In one year only · ${oneYear.length}</div>${oneYear.map(line).join('')}` : ''}
     </div>`;
 }
 
@@ -844,10 +1238,10 @@ function cmpZonesHtml(c) {
     <td class="num">${dNum(r.median_rate_delta)}</td>
   </tr>`).join('');
   return `
-    <div class="cmp-note">Aggregated by <b>hucc_code</b>. "Median rate Δ" is the change in each zone's median crew rate (FY2026 − FY2025).</div>
+    <div class="cmp-note">Grouped by dispatch zone code. “Δ median” is the change in each zone’s median crew rate (FY2026 − FY2025).</div>
     <div class="cmp-table-wrap">
       <table class="dtable cmp-table">
-        <thead><tr><th>Zone (hucc_code)</th><th class="num">Crews '25→'26</th><th class="num">Δ</th><th class="num">Median rate '25→'26</th><th class="num">Δ median</th></tr></thead>
+        <thead><tr><th>Dispatch zone</th><th class="num">Crews '25→'26</th><th class="num">Δ</th><th class="num">Median rate '25→'26</th><th class="num">Δ median</th></tr></thead>
         <tbody>${body}</tbody>
       </table>
     </div>`;
@@ -881,11 +1275,13 @@ function currentMapIds(vis = visibleCrews()) {
   // crews; the sidebar list/chips still reflect the normal filters.
   let mapIds = incidentTopIds || new Set(vis.map(c => c.id));
   // Company coverage "Show only analyzed crews": hide dots not in the analysis.
-  if (STATE.activeOverlay === 'coverage' && coverageShowOnlyAnalyzed) {
+  // Third pass: the switch is on screen whenever a company is picked, so the map follows it
+  // exactly then (even with every crew unticked: the panel says so). With no company picked the
+  // switch is gone and every dot shows. The crew you have open always keeps its dot.
+  if (STATE.activeOverlay === 'coverage' && coverageShowOnlyAnalyzed && coverageCompanies().length) {
     const analyzed = coverageAnalyzedIds();
-    // Nothing analyzed (company cleared): show the normal dots rather than an empty map
-    // with the "show all" switch no longer on screen.
-    if (analyzed.size) mapIds = new Set([...mapIds].filter(id => analyzed.has(id)));
+    mapIds = new Set([...mapIds].filter(id => analyzed.has(id)));
+    if (STATE.selectedCrew && !STATE.selectedCrew.hypo && !incidentTopIds) mapIds.add(STATE.selectedCrew.id);
   }
   return mapIds;
 }
@@ -893,6 +1289,9 @@ function currentMapIds(vis = visibleCrews()) {
 function applyFiltersAndRender() {
   const vis = visibleCrews();
   MapView.applyFilter(currentMapIds(vis));
+  // the test crew's pin follows "Only analyzed crews" like every other dot
+  MapView.setHypoPinHidden(STATE.activeOverlay === 'coverage' && coverageShowOnlyAnalyzed && coverageCompanies().length > 0 && !coverageIncludeHypo
+    && !(STATE.selectedCrew && STATE.selectedCrew.hypo));
   renderList(vis);
   renderStatChips(vis);
   updatePlField();          // the field size changes with the year and with a hypothetical
@@ -901,6 +1300,7 @@ function applyFiltersAndRender() {
 /* Refresh map dots after a coverage selection change — only needed when the
    "Show only analyzed crews" mode is active (otherwise dot visibility is fixed). */
 function refreshCoverageDots() {
+  if ($('cov-vis-note')) $('cov-vis-note').innerHTML = coverageVisNote();
   if (STATE.activeOverlay === 'coverage' && coverageShowOnlyAnalyzed) applyFiltersAndRender();
 }
 
@@ -945,13 +1345,34 @@ function resetListFilters() {
   applyFiltersAndRender();
 }
 
+/* The crews the availability assumption sets aside (the selected crew never is: it is
+   always kept as the subject). Shared by the list render and selection changes. */
+let listVis = [];
+function listAsideTest() {
+  const av = fieldAvailability(DATA.crews, effectiveKeepFraction(STATE.plKey));
+  const f = c => av.cutoffRate != null && !c.hypo && c.rate < av.cutoffRate && c !== STATE.selectedCrew;
+  f.cutoffRate = av.cutoffRate;
+  return f;
+}
+function writeCrewCount() {
+  const total = DATA.crews.length, vis = listVis;
+  const isAside = listAsideTest();
+  const asideN = isAside.cutoffRate != null ? vis.filter(isAside).length : 0;
+  $('crew-count').textContent = (vis.length === total
+    ? `${total.toLocaleString()} crew${total === 1 ? '' : 's'}`
+    : `${vis.length.toLocaleString()} of ${total.toLocaleString()} crews`) + (asideN ? ` · ${asideN} set aside` : '');
+  $('crew-count').title = asideN ? `${asideN} of the listed crews are priced under ${fmtRate(isAside.cutoffRate)}/hr and are treated as busy elsewhere by the availability assumption (dimmed). They are left out of rankings as competitors; a crew you select, and crews picked in Coverage or the Planner's company, are always kept.` : '';
+}
+
 function renderList(vis) {
   const listEl = $('crew-list');
   const total = DATA.crews.length;
   const filters = activeListFilters();
-  $('crew-count').textContent = vis.length === total
-    ? `${total.toLocaleString()} crew${total === 1 ? '' : 's'}`
-    : `${vis.length.toLocaleString()} of ${total.toLocaleString()} crews`;
+  // Crews the availability assumption sets aside stay listed (they are real crews) but are
+  // dimmed and counted, so the list agrees with the rankings (2026-11-30).
+  listVis = vis;
+  const isAside = listAsideTest();
+  writeCrewCount();
   $('filters-reset').hidden = filters.length === 0;
   if (vis.length === 0) {
     listEl.innerHTML = `<div class="list-empty">No crews match<br><b>${filters.map(esc).join(' · ') || 'these filters'}</b>.<br>
@@ -966,15 +1387,16 @@ function renderList(vis) {
   const selId = STATE.selectedCrew ? STATE.selectedCrew.id : null;
   const focusIdx = Math.max(0, shown.findIndex(c => c.id === selId));
   const rows = shown.map((c, i) => {
-    const groupN = DATA.ddpGroups[`${c.lat.toFixed(4)},${c.lng.toFixed(4)}`].length;
-    const ddp = groupN > 1 ? `<span class="crew-ddp-badge" title="${groupN} crews share this home base (DDP)">⌂${groupN}</span>` : '';
+    // 2026-12-18: the "⌂6" pill (crews sharing this home base) is gone from the rows. It
+    // repeated one number down every crew at a base; the crew panel and the map dot say it.
     const sel = selId === c.id;
     const home = isHomeCrew(c);
-    return `<div class="crew-item${sel ? ' selected' : ''}${home ? ' home' : ''}" role="option" aria-selected="${sel}" tabindex="${i === focusIdx ? 0 : -1}" data-id="${esc(c.id)}">
-      <span class="crew-rank" title="Rate rank in ${YEARS[STATE.year].label} — 1 is the lowest hourly rate">#${c.rank}</span>
+    const aside = isAside(c);
+    return `<div class="crew-item${sel ? ' selected' : ''}${home ? ' home' : ''}${aside ? ' aside' : ''}" role="option" aria-selected="${sel}" tabindex="${i === focusIdx ? 0 : -1}" data-id="${esc(c.id)}"${aside ? ` title="${asideTitle(isAside.cutoffRate)}"` : ''}>
+      <span class="crew-rank" title="${esc(rateRankTitle(c))}">${rateRankText(c)}</span>
       <span class="crew-dot" style="background:var(--${c.color})" title="${esc(TIERS[c.color].label)}"></span>
       <span class="crew-main">
-        <span class="crew-line1"><span class="crew-id">${esc(c.id)}</span><span class="crew-zone" title="Dispatch zone ${esc(c.hucc)}">${esc(c.hucc_name || c.hucc)}</span>${ddp}</span>
+        <span class="crew-line1"><span class="crew-id">${esc(c.id)}</span><span class="crew-zone" title="Dispatch zone ${esc(c.hucc)}">${esc(c.hucc_name || c.hucc)}</span></span>
         <span class="crew-company" title="${esc(c.company)}${home ? ' — home company' : ''}">${esc(c.company)}</span>
       </span>
       <span class="crew-rate">${fmtRate(c.rate)}</span>
@@ -1040,6 +1462,8 @@ function renderStatChips(vis) {
   // The chips are toggles: say so to assistive tech, and keep the look in step with the
   // state however it changed (chip click, slider drag, Reset, year switch).
   document.querySelectorAll('.stat-chips .chip').forEach(ch => {
+    const t = TIERS[ch.dataset.tier];
+    ch.title = `${t.name} tier: ${t.label}/hr · ${counts[ch.dataset.tier]} crews listed · click to show only this tier`;
     ch.setAttribute('aria-pressed', String(activeTier === ch.dataset.tier));
     ch.classList.toggle('muted', !!activeTier && ch.dataset.tier !== activeTier);
   });
@@ -1084,6 +1508,14 @@ function wireControls() {
     search.value = ''; STATE.searchQuery = ''; $('search-clear').hidden = true;
     applyFiltersAndRender(); search.focus();
   });
+  // Keyboard (2026-11-30): ↓ moves from the search box into the results; Enter opens the
+  // first result, so "/ T2C232 Enter" works without a mouse.
+  search.addEventListener('keydown', (e) => {
+    const first = $('crew-list').querySelector('.crew-item');
+    if (!first) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); first.focus(); }
+    else if (e.key === 'Enter') { e.preventDefault(); first.click(); }
+  });
 
   // crew list: delegated click + arrow-key navigation, sort order, reset
   wireCrewList();
@@ -1104,8 +1536,7 @@ function wireControls() {
     STATE.rateFilter = { min: lo, max: hi };
     activeTier = null;
     document.querySelectorAll('.stat-chips .chip').forEach(ch => ch.classList.remove('muted'));
-    $('rate-lo').textContent = fmtRateShort(lo);
-    $('rate-hi').textContent = fmtRateShort(hi);
+    writeRateReadout(lo, hi);
     updateRateFill();
     applyFiltersAndRender();
   };
@@ -1169,6 +1600,8 @@ function wireControls() {
   $('btn-watches').addEventListener('click', toggleWatches);
   $('btn-theme').addEventListener('click', toggleTheme);
   $('btn-help').addEventListener('click', () => openModal('glossary'));
+  // the rate table under the Planner's rate chart: remember whether it was opened (toggle does not bubble)
+  document.addEventListener('toggle', (e) => { if (e.target && e.target.matches && e.target.matches('details.opt-table')) optTableOpen = e.target.open; }, true);
 
   // incident controls
   $('ic-clear').addEventListener('click', clearIncident);
@@ -1197,9 +1630,27 @@ function wireControls() {
 function syncRateSliders() {
   $('rate-min').value = STATE.rateFilter.min;
   $('rate-max').value = STATE.rateFilter.max;
-  $('rate-lo').textContent = fmtRateShort(STATE.rateFilter.min);
-  $('rate-hi').textContent = fmtRateShort(STATE.rateFilter.max);
+  writeRateReadout(STATE.rateFilter.min, STATE.rateFilter.max);
   updateRateFill();
+}
+/* The readout under "Hourly rate". The slider spans both contract years (one axis, so the
+   years read on one scale); a thumb at its end means "no limit on that side", and the readout
+   then shows the active year's REAL lowest / highest rate, not the axis end ($47–$89 in a year
+   whose crews run $51.00–$67.15). Third pass, 2026-11-30. */
+function yearRateSpan() {
+  let lo = Infinity, hi = -Infinity;
+  for (const c of DATA.crews || []) if (!c.hypo) { if (c.rate < lo) lo = c.rate; if (c.rate > hi) hi = c.rate; }
+  return lo <= hi ? { lo, hi } : null;
+}
+function writeRateReadout(lo, hi) {
+  const span = yearRateSpan();
+  const openLo = lo <= RATE_BOUNDS.min, openHi = hi >= RATE_BOUNDS.max;
+  $('rate-lo').textContent = openLo && span ? fmtRate(span.lo) : fmtRateShort(lo);
+  $('rate-hi').textContent = openHi && span ? fmtRate(span.hi) : fmtRateShort(hi);
+  $('rate-lo').title = openLo ? 'No lower limit: the lowest rate this year' : 'Lower limit you set';
+  $('rate-hi').title = openHi ? 'No upper limit: the highest rate this year' : 'Upper limit you set';
+  const rr = el('.rf-range');
+  if (rr) rr.classList.toggle('rf-all', openLo && openHi);
 }
 
 /* Paint the gradient "selected range" between the two rate thumbs. */
@@ -1237,10 +1688,17 @@ function setPL(plKey) {
 function updatePlDesc() {
   const d = $('pl-desc');
   if (!d) return;
-  d.textContent = sitrepActive()
-    ? 'Sit-rep thinning is on — the PL preset and intensity are not used'
-    : keepLabel(effectiveKeepFraction(STATE.plKey))
-      + (STATE.plSlider > 0 ? ` (${STATE.plKey === 'none' ? 'no PL preset' : STATE.plKey} + intensity ${STATE.plSlider})` : '');
+  if (sitrepActive()) { d.textContent = 'Sit-rep thinning is on — the scenario buttons and extra tightening are not used'; return; }
+  const keep = effectiveKeepFraction(STATE.plKey);
+  const av = DATA.crews ? fieldAvailability(DATA.crews, keep) : null;
+  // 2026-11-30: say plainly what this does and what it rests on. The agreement ranks crews by
+  // the cost formula and calls down the list until an available crew accepts; it has no
+  // preparedness-level rule. The PL shares are planning assumptions with no calibration.
+  d.innerHTML = keep >= 1 || !av || !av.setAside
+    ? 'All competitors included: every crew is treated as available. Ranks are positions on the cost list, not a prediction of who gets an order.'
+    : `${keepLabel(keep)}. <b>Assumption, not contract:</b> the ${av.setAside} crews priced under ${fmtRate(av.cutoffRate)}/hr are treated as busy on other fires
+       (${STATE.plKey === 'none' ? 'extra tightening' : STATE.plKey + '-like scenario'}${STATE.plSlider > 0 && STATE.plKey !== 'none' ? ' + extra tightening' : ''}). The shares are not calibrated:
+       2026 orders often went to crews well down the cost list. Use it to stress-test a position, not to forecast.`;
 }
 
 /* One-line summary on the settings card header — still readable when the card is
@@ -1249,10 +1707,20 @@ function updatePlSummary() {
   const out = $('pl-summary-text');
   if (!out) return;
   const keep = effectiveKeepFraction(STATE.plKey);
-  const txt = `${YEARS[STATE.year].label} · ${sitrepActive() ? 'Sit-rep' : plStampText()} · ${Math.round(keep * 100)}% kept`;
-  out.textContent = txt;
-  $('pl-toggle').setAttribute('aria-label', `Field settings: ${txt}. Show or hide the controls.`);
+  const av = DATA.crews ? fieldAvailability(DATA.crews, keep) : null;
+  // 2026-12-18: the pill says availability only. It used to repeat the contract year and the
+  // field total ("880 / 880 crews · no PL · FY2026") an inch from the year switch that already
+  // shows both. The year comes back here only while the sidebar (and its year switch) is hidden.
+  const scen = sitrepActive() ? 'sit-rep' : plStampText();
+  const main = !av ? `${Math.round(keep * 100)}%`
+    : keep >= 1 ? 'All crews'
+    : `${av.kept.toLocaleString()} of ${av.total.toLocaleString()} crews · ${scen}`;
+  const txt = `${main}${selectedKeptByExemption() ? ' + selected' : ''}`;
+  const yr = YEARS[STATE.year].label;
+  out.innerHTML = `${esc(txt)}<span class="pl-summary-year"> · ${esc(yr)}</span>`;
+  $('pl-toggle').setAttribute('aria-label', `Available crews: ${txt}, ${yr}. Show or hide the availability settings.`);
   updatePlField();
+  updatePlDesc();     // the sentence under the buttons quotes counts and a rate: they change with the year
 }
 function setPlCollapsed(collapsed, persist = true) {
   $('pl-bar').classList.toggle('collapsed', collapsed);
@@ -1293,9 +1761,10 @@ function updatePlSliderReadout(previewValue = STATE.plSlider) {
    for the new setting (no manual invalidation needed). */
 function recomputeAnalyses() {
   // A planner job still running was started under the previous PL / field — stop it
-  // rather than let it finish and present itself as current. Finished runs are kept;
-  // their results + legends carry the context they were computed under (runCtxBanner).
+  // rather than let it finish and present itself as current. The Planner works its
+  // answers out again for the new setting (plannerAutoRun).
   cancelPlannerJob();
+  renderList(visibleCrews());   // dims / counts the crews the availability assumption sets aside
   if (STATE.incidentPin) renderIncident();
   if (STATE.selectedCrew && !$('detail-panel').hidden) renderDetail(STATE.selectedCrew);
   if (STATE.activeOverlay === 'moat' && STATE.selectedCrew) startMoat();
@@ -1316,7 +1785,18 @@ let imsrThinningMode = 'pl';   // 'pl' (default = current behavior) | 'sitrep' (
 async function initImsrLive() {
   if (!ImsrLive.IMSR_LIVE.enabled) return;   // master switch OFF → app unchanged
   await ImsrLive.loadImsrLive();             // fails safe; helpers stay inert on failure
-  if (!ImsrLive.isReady()) return;
+  if (!ImsrLive.isReady()) {
+    // Say so on the Field card (it used to be a console warning only, so a missing or broken
+    // file looked the same as a feature that does not exist).
+    const host = $('pl-body') || $('pl-bar');
+    if (host && !$('imsr-load-note')) {
+      const n = document.createElement('div');
+      n.id = 'imsr-load-note'; n.className = 'hint imsr-load-note';
+      n.textContent = `Daily situation report (IMSR): not loaded — ${ImsrLive.loadError()}. Region PL colors and sit-rep thinning are off; rankings never use it.`;
+      host.appendChild(n);
+    }
+    return;
+  }
   injectThinningToggle();
   // A tab left open across midnight: the report that was current when the page loaded goes
   // stale. Re-check when the tab is looked at again and every 10 minutes, so the age flags
@@ -1352,7 +1832,7 @@ function injectThinningToggle() {
     <button type="button" class="tip-term imsr-thin-label" data-tip="thinning">Thinning</button>
     <div class="seg imsr-thin-seg">
       <button class="seg-btn active" data-tmode="pl">PL</button>
-      <button class="seg-btn" data-tmode="sitrep" title="Experimental: derive thinning from IMSR national crew totals (review-only)">Sit-rep (exp.)</button>
+      <button class="seg-btn" data-tmode="sitrep" title="Experimental: take the share of crews still available from today's national situation report (IMSR) totals">Today's sit-rep (test)</button>
     </div>
     <span id="imsr-thin-readout" class="imsr-thin-readout"></span>`;
   ($('pl-body') || bar).appendChild(box);
@@ -1501,8 +1981,11 @@ function wireResponsive() {
     if (isNarrow() && e.target.closest('.action-btn')) setToolsOpen(false);
   });
   const saved = lsGet(PL_COLLAPSED_LS);
-  setPlCollapsed(saved != null ? saved === '1' : mqCompact.matches, false);
-  if (isNarrow() && STATE.sidebarOpen) toggleSidebar();
+  // Collapsed to its one-line summary by default (2026-11-30): open, the card took ~300 px of
+  // the left column at 1440×900 and pushed the Planner's run button below the fold. The
+  // summary still states the assumption in force; a user's own choice is remembered.
+  setPlCollapsed(saved != null ? saved === '1' : true, false);
+  if ((isNarrow() || mqTablet.matches) && STATE.sidebarOpen) toggleSidebar();   // 761-900: list folded at start (2026-11-30)
   $('sidebar-scrim').hidden = !STATE.sidebarOpen;
   $('sidebar-toggle').setAttribute('aria-expanded', String(STATE.sidebarOpen));
   placeLegend();
@@ -1566,7 +2049,7 @@ const LAYER_UI = {
 };
 function handleLayerStatus(kind, status) {
   if (kind === 'basemap') {
-    if (status === 'error') toast('Basemap tiles could not be loaded (offline, or the tile service is blocked). Crew dots, rankings and overlays still work — only the background map is missing.', { kind: 'warn', key: 'basemap', ms: 9000 });
+    if (status === 'error') toast('Basemap tiles could not be loaded (offline, or the tile service is blocked). Crew dots, rankings and overlays still work; region outlines stand in for the background map.', { kind: 'warn', key: 'basemap', ms: 9000 });
     return;
   }
   const ui = LAYER_UI[kind];
@@ -1617,12 +2100,29 @@ function selectCrew(crew, { fly = false, reveal = true } = {}) {
 /* Reflect STATE.selectedCrew on the sidebar rows (class + aria-selected) without re-rendering. */
 function syncListSelection() {
   const id = STATE.selectedCrew ? STATE.selectedCrew.id : null;
+  const isAside = listAsideTest();
   document.querySelectorAll('.crew-item').forEach(n => {
     const on = n.dataset.id === id;
     n.classList.toggle('selected', on);
     n.setAttribute('aria-selected', String(on));
+    // The selected crew is always kept, so it is never dimmed; the one it replaced may be.
+    const c = DATA.byId[n.dataset.id];
+    const aside = !!c && isAside(c);
+    n.classList.toggle('aside', aside);
+    if (aside) n.title = asideTitle(isAside.cutoffRate); else n.removeAttribute('title');
   });
+  writeCrewCount();
+  updatePlSummary();   // "+ selected" when the selected crew is kept only because it is selected
 }
+/* True when the selected real crew is priced under the availability threshold: it is in the
+   rankings only because the crew being analyzed is always kept. */
+function selectedKeptByExemption() {
+  const c = STATE.selectedCrew;
+  if (!c || c.hypo) return false;
+  const av = fieldAvailability(DATA.crews, effectiveKeepFraction(STATE.plKey));
+  return av.cutoffRate != null && c.rate < av.cutoffRate;
+}
+function asideTitle(cut) { return `Set aside by the availability assumption (priced under ${fmtRate(cut)}/hr): left out of rankings unless selected`; }
 
 function renderDetail(crew) {
   const panel = $('detail-panel');
@@ -1642,6 +2142,10 @@ function renderDetail(crew) {
       : `<div class="note-flag">${STATE.timeFilter ? `Beyond the ${STATE.timeFilter}h mobilization window` : 'Not in the available field'} for the active incident.</div>`;
   }
 
+  // 2026-11-30: say when a location is a city centre rather than an address, and when the
+  // rate rank is one of several crews at the same rate (the file numbers those by crew ID).
+  const approxLoc = !crew.hypo && /(^|:)place$/.test(crew.geo_quality || '');
+  const sameRate = crew.hypo ? 0 : DATA.crews.filter(c => !c.hypo && c !== crew && c.rate === crew.rate).length;
   const noteFlag = crew.notes
     ? `<div class="note-flag">⚑ ${esc(crew.notes)}</div>` : '';
 
@@ -1660,12 +2164,13 @@ function renderDetail(crew) {
       ${incidentBadge}
       ${noteFlag}
       <div class="kv-grid">
-        <div class="kv"><span class="kv-label">Global rank · ${YEARS[STATE.year].label}</span><span class="kv-val big">#${crew.rank}</span></div>
+        <div class="kv"><span class="kv-label" title="${esc(rateRankTitle(crew))}">Rate rank · ${YEARS[STATE.year].label}</span><span class="kv-val big">${rateRankText(crew)}</span>${sameRate > 0 ? `<span class="hint" style="display:block">shared with ${sameRate} other crew${sameRate === 1 ? '' : 's'} at this rate</span>` : ''}</div>
         <div class="kv"><span class="kv-label">Rate tier</span><span class="kv-val"><span class="tdot" style="background:var(--${crew.color})"></span>${capitalize(crew.color)}</span></div>
-        <div class="kv"><span class="kv-label">Base cost</span><span class="kv-val">${fmtMoney(crew.base_cost)}</span></div>
+        <div class="kv"><span class="kv-label" title="Calculated: rate × 20 people × 14 × 8 (the ranking formula's fixed part, before travel). A ranking device, not what the crew is paid.">Base cost (calculated)</span><span class="kv-val">${fmtMoney(crew.base_cost)}</span></div>
         <div class="kv"><span class="kv-label">Dispatch zone</span><span class="kv-val" style="font-size:var(--text-base)">${esc(crew.hucc)}</span></div>
       </div>
-      <div class="kv"><span class="kv-label">DDL</span><span class="kv-val" style="font-size:var(--text-sm);font-weight:500">${esc(crew.ddl)}</span></div>
+      <div class="kv"><span class="kv-label" title="Designated dispatch location (DDL) from the rate sheet; distances are measured from here">Home base</span><span class="kv-val" style="font-size:var(--text-sm);font-weight:500">${esc(crew.ddl)}</span></div>
+      ${approxLoc ? `<div class="hint geo-approx">Approximate location: this address could only be placed at a city centre, so distances from it can be off by several miles.</div>` : ''}
       ${shareNote}
 
       <!-- Zone analysis -->
@@ -1695,15 +2200,15 @@ function renderDetail(crew) {
 
       <!-- Moat -->
       <div class="section">
-        <div class="section-title"><span><span class="accent">▦</span> Moat overlay</span></div>
-        <button id="detail-moat" data-toggle class="btn full ${STATE.activeOverlay === 'moat' ? 'active' : ''}">${STATE.activeOverlay === 'moat' ? 'Hide moat map' : 'Show competitive moat (350mi)'}</button>
+        <div class="section-title"><span><span class="accent">▦</span> Crew coverage map</span></div>
+        <button id="detail-moat" data-toggle class="btn full ${STATE.activeOverlay === 'moat' ? 'active' : ''}">${STATE.activeOverlay === 'moat' ? 'Hide crew coverage' : 'Show crew coverage (350 mi)'}</button>
       </div>
 
       <!-- Planning workspace -->
       <div class="section">
         <div class="section-title"><span><span class="accent"><svg class="i i-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg></span> Planning workspace</span></div>
         <button id="detail-planner" class="btn full">Analyze this crew in Planner</button>
-        <div class="hint" style="margin-top:5px">What it should charge, where it could be based, and whether it adds new ground — for this crew.</div>
+        <div class="hint" style="margin-top:5px">How its rate affects its standing, possible bases, and overlap with its own company.</div>
       </div>
     </div>`;
 
@@ -1803,7 +2308,7 @@ function renderZoneResults(r) {
     : '';
 
   const threats = r.threat_list.length
-    ? `<div class="section-title" style="margin-top:11px"><span>Threats (beat you ≥30%)</span></div>
+    ? `<div class="section-title" style="margin-top:11px"><span>Main competitors (cheaper at ≥30% of points)</span></div>
        <table class="dtable"><thead><tr><th>Crew</th><th>Company</th><th class="num">Rate</th><th class="num">Beat%</th><th></th></tr></thead>
        <tbody>${r.threat_list.map(t => `
          <tr class="clickable" data-id="${t.id}">
@@ -1813,7 +2318,7 @@ function renderZoneResults(r) {
            <td class="num">${t.beat_pct}%</td>
            <td><button class="btn btn-sm dossier-btn icon-btn" data-dossier="${esc(t.id)}" title="Competitor dossier — join every run's read on this crew" aria-label="Open competitor dossier for ${esc(t.id)}"><svg class="i i-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h8"/><path d="M8 17h5"/></svg></button></td>
          </tr>`).join('')}</tbody></table>`
-    : `<div class="hint" style="margin-top:9px">No crew beats you in ≥30% of sampled incidents — strong position.</div>`;
+    : `<div class="hint" style="margin-top:9px">No single crew is cheaper at 30% or more of the sampled points.</div>`;
 
   box.innerHTML = `
     <div class="result-grid" style="margin-top:11px">
@@ -1826,12 +2331,12 @@ function renderZoneResults(r) {
     </div>
     ${r.ctx && r.ctx.testRate != null ? `<div class="note-flag" style="margin-top:8px"><b>What-if:</b> simulated at the test rate <b>${fmtRate(r.ctx.testRate)}/hr</b>, not the contract rate ${fmtRate(r.ctx.baseRate)}/hr. Press ↺ in Rate sensitivity and re-run for the real standing.</div>` : ''}
     ${offLandNote}
-    ${ctxStamp(...(r.ctx ? [YEARS[r.ctx.year].label, plStampText(r.ctx.plKey, r.ctx.plSlider, r.ctx.thin || null), r.ctx.testRate != null ? `test rate ${fmtRate(r.ctx.testRate)}` : null, `${r.ctx.radius} mi disc · ${r.total_pts} pts`, 'availability: global thinning'] : []))}
+    ${ctxStamp(...(r.ctx ? [YEARS[r.ctx.year].label, plStampText(r.ctx.plKey, r.ctx.plSlider, r.ctx.thin || null), r.ctx.testRate != null ? `test rate ${fmtRate(r.ctx.testRate)}` : null, `${r.ctx.radius} mi disc · ${r.total_pts} pts`] : []))}
     <div style="margin-top:8px;display:flex;gap:4px;flex-wrap:wrap">
-      <span style="display:inline-block;padding:2px 7px;border-radius:999px;font-size:10px;font-weight:600;background:rgba(16,185,129,.18);border:1px solid rgba(16,185,129,.5)">1–5: ${r.band1_5}</span>
-      <span style="display:inline-block;padding:2px 7px;border-radius:999px;font-size:10px;font-weight:600;background:rgba(132,204,22,.18);border:1px solid rgba(132,204,22,.5)">6–10: ${r.band6_10}</span>
-      <span style="display:inline-block;padding:2px 7px;border-radius:999px;font-size:10px;font-weight:600;background:rgba(234,179,8,.18);border:1px solid rgba(234,179,8,.5)">11–20: ${r.band11_20}</span>
-      <span style="display:inline-block;padding:2px 7px;border-radius:999px;font-size:10px;font-weight:600;background:rgba(249,115,22,.18);border:1px solid rgba(249,115,22,.5)">21+: ${r.band21plus}</span>
+      <span style="display:inline-block;padding:2px 7px;border-radius:999px;font-size:12px;font-weight:600;background:rgba(16,185,129,.18);border:1px solid rgba(16,185,129,.5)">1–5: ${r.band1_5}</span>
+      <span style="display:inline-block;padding:2px 7px;border-radius:999px;font-size:12px;font-weight:600;background:rgba(132,204,22,.18);border:1px solid rgba(132,204,22,.5)">6–10: ${r.band6_10}</span>
+      <span style="display:inline-block;padding:2px 7px;border-radius:999px;font-size:12px;font-weight:600;background:rgba(234,179,8,.18);border:1px solid rgba(234,179,8,.5)">11–20: ${r.band11_20}</span>
+      <span style="display:inline-block;padding:2px 7px;border-radius:999px;font-size:12px;font-weight:600;background:rgba(249,115,22,.18);border:1px solid rgba(249,115,22,.5)">21+: ${r.band21plus}</span>
     </div>
     <div class="hint" style="margin-top:5px;font-size:var(--text-xs)">#1 win rate: ${r.win_pct}% · top-5: ${r.top5_pct}% — diagnostic</div>
     ${threats}
@@ -1895,9 +2400,9 @@ function runRateAnalysis(crew) {
       <div class="result-cell"><div class="rc-val ${diff > 0 ? 'neg' : diff < 0 ? 'pos' : ''}">${signedMoney(r.delta_base)}</div><div class="rc-label">Δ base cost</div></div>
       <div class="result-cell"><div class="rc-val ${cls(r.delta_top10)}">${sign(r.delta_top10)}${r.delta_top10}%</div><div class="rc-label">Δ top-10</div></div>
       <div class="result-cell"><div class="rc-val ${cls(r.delta_rank, true)}">${sign(r.delta_rank)}${r.delta_rank}</div><div class="rc-label">Δ avg rank</div></div>
-      <div class="result-cell"><div class="rc-val">${be ? fmtRate(be) : '—'}</div><div class="rc-label">Tie rate vs #1 threat</div></div>
+      <div class="result-cell"><div class="rc-val">${be ? fmtRate(be) : '—'}</div><div class="rc-label">Tie rate vs main competitor</div></div>
     </div>
-    ${be ? `<div class="hint" style="margin-top:7px">Tie rate vs top threat <b>${esc(topThreat.id)}</b> (${fmtRate(topThreat.rate)}) at zone center: charge ≤ <b>${fmtRate(be)}</b> to tie its delivered cost. A competitive tie-point, not an economic break-even.</div>` : ''}`;
+    ${be ? `<div class="hint" style="margin-top:7px">Tie rate vs main competitor <b>${esc(topThreat.id)}</b> (${fmtRate(topThreat.rate)}) at zone center: charge ≤ <b>${fmtRate(be)}</b> to tie its delivered cost. A competitive tie-point, not an economic break-even.</div>` : ''}`;
 }
 
 /* ============================================================
@@ -1911,6 +2416,37 @@ function runRateAnalysis(crew) {
 
 /* Global rate-rank position among REAL crews (for display only; does not mutate
    any real crew's rank). */
+/* Rate rank by the one tie rule: 1 + real crews with a strictly lower rate; `tied` = other real
+   crews at exactly this rate. Cached per field (DATA.crews is rebuilt on a year switch and when
+   a test crew is added or removed). */
+const _rateRankCache = new WeakMap();
+function rateRankInfo(c) {
+  let m = _rateRankCache.get(DATA.crews);
+  if (!m) {
+    const rates = DATA.crews.filter(x => !x.hypo).map(x => x.rate).sort((a, b) => a - b);
+    const below = (r) => { let lo = 0, hi = rates.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (rates[mid] < r) lo = mid + 1; else hi = mid; } return lo; };
+    const atOrBelow = (r) => { let lo = 0, hi = rates.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (rates[mid] <= r) lo = mid + 1; else hi = mid; } return lo; };
+    m = { below, atOrBelow }; _rateRankCache.set(DATA.crews, m);
+  }
+  const b = m.below(c.rate), same = m.atOrBelow(c.rate) - b;
+  return { rank: b + 1, tied: Math.max(0, same - (c.hypo ? 0 : 1)) };
+}
+/* 2026-12-18 (JB circled "#132=" twice: once as "?", once as a possible logic error): a shared
+   rank is said in words. `tieTag` is the one marker for it, in rate ranks and incident ranks. */
+const tieTag = '<span class="tie-tag">tied</span>';
+function rateRankText(c) { const r = rateRankInfo(c); return `#${r.rank}${r.tied ? ' ' + tieTag : ''}`; }
+/* "132nd lowest of 880 rates, tied with 9 others" — the rate rank spelled out. */
+function ordinal(n) { const v = n % 100, k = n % 10; return n + (v >= 11 && v <= 13 ? 'th' : k === 1 ? 'st' : k === 2 ? 'nd' : k === 3 ? 'rd' : 'th'); }
+function rateRankWords(c) {
+  const r = rateRankInfo(c), n = DATA.crews.filter(x => !x.hypo).length;
+  const pos = r.rank === 1 ? 'the lowest' : `${ordinal(r.rank)} lowest`;
+  return `${pos} of ${n} rates${r.tied ? `, tied with ${r.tied} other${r.tied === 1 ? '' : 's'}` : ''}`;
+}
+function rateRankTitle(c) {
+  const r = rateRankInfo(c);
+  return `Rate rank in ${YEARS[STATE.year].label}: 1 + the number of crews with a lower hourly rate${r.tied ? `. ${r.tied} other crew${r.tied === 1 ? '' : 's'} charge exactly the same rate and share this rank (tied)` : ''}. It counts price only, across the whole field. Ranks at a fire add travel and differ by place.`;
+}
+
 function globalRankForRate(rate) {
   let n = 1;
   for (const c of DATA.crews) { if (!c.hypo && c.rate < rate) n++; }
@@ -1923,7 +2459,7 @@ function createHypotheticalCrew(lat, lng, rate) {
   const rank = globalRankForRate(r);
   return {
     id: HYPO_CONFIG.id,
-    company: 'Hypothetical DDL',
+    company: 'Test crew (what-if)',
     hucc_code: '', hucc_name: 'Hypothetical', hucc: 'Hypothetical placement',
     disp_unit_id: null,
     ddl: `Hypothetical @ ${lat.toFixed(3)}, ${lng.toFixed(3)}`,
@@ -1983,16 +2519,72 @@ function closeHypoTool() {
 }
 
 /* Render the tool panel (placement, rate, and — once placed — standing). */
+/* Where a rate stands in the active year's real field (third pass): rank among the real crews
+   (ties share the best place, as everywhere else), how many share it, its tier and the distance
+   to the next tier, its percentile and its distance from the median. Works for the draft rate
+   before the pin is placed, so the user can judge a rate before committing to it. */
+function rateStanding(rate) {
+  const real = DATA.crews.filter(c => !c.hypo);
+  const below = real.filter(c => c.rate < rate - 1e-9).length;
+  const same = real.filter(c => Math.abs(c.rate - rate) < 1e-9).length;
+  const tier = tierForRank(rate);
+  const i = TIER_ORDER.indexOf(tier);
+  const nextUp = i < TIER_ORDER.length - 1 ? TIER_ORDER[i + 1] : null;
+  const toNext = nextUp ? TIERS[tier].max - rate : null;
+  const med = medianOf(real.map(c => c.rate));
+  const cheaper = real.length ? Math.round((real.length - below - same) / real.length * 100) : 0;
+  return { rank: below + 1, of: real.length + 1, same, tier, nextUp, toNext, med, cheaper };
+}
+function rateStandingHtml(rate, prev) {
+  const st = rateStanding(rate);
+  const t = TIERS[st.tier];
+  const was = prev && prev.rank !== st.rank ? ` <span class="hr-was">was #${prev.rank}</span>` : '';
+  const medGap = st.med != null ? rate - st.med : null;
+  return `<div class="hr-chips">
+      <span class="hr-chip" title="Rate rank among ${st.of} crews (the real ${YEARS[STATE.year].label} field plus this test crew); equal rates share a rank"><b>#${st.rank}</b> of ${st.of}${st.same ? ` <span class="hint">(tied with ${st.same})</span>` : ''}${was}</span>
+      <span class="hr-chip" title="${esc(t.name)} tier: ${esc(t.label)}"><span class="tdot" style="background:var(--${st.tier})"></span>${t.name}${st.nextUp ? ` <span class="hint">· ${fmtRate(st.toNext)} under ${TIERS[st.nextUp].name}</span>` : ''}</span>
+      <span class="hr-chip" title="Calculated: rate × 20 × 14 × 8, before travel"><b>${fmtMoney(baseCostFor(rate))}</b> <span class="hint">base cost</span></span>
+    </div>
+    <div class="hint hr-where">Cheaper than ${st.cheaper}% of ${YEARS[STATE.year].label} crews${medGap != null ? `; ${Math.abs(medGap) < 0.005 ? 'at' : `${fmtRate(Math.abs(medGap))} ${medGap < 0 ? 'under' : 'over'}`} the median (${fmtRate(st.med)})` : ''}.</div>`;
+}
+/* One rate control, used by the Test crew panel: − / + steps of $0.25 (Shift: $1), a typed
+   value, and a slider over the real span of both contract years with the median marked. */
+let hypoPrevStanding = null, hypoPrevAt = 0, hypoClampNote = '';
+function hypoRateControlHtml(rate) {
+  const b = allYearsRateBounds();
+  const lo = Math.floor(b.min), hi = Math.ceil(b.max);
+  const real = DATA.crews.filter(c => !c.hypo);
+  const med = medianOf(real.map(c => c.rate));
+  const pos = (v) => ((Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo) * 100).toFixed(2);
+  let from = lo;
+  const strip = TIER_ORDER.map(t => { const to = Math.min(hi, Math.max(from, TIERS[t].max)); const w = (to - from) / (hi - lo) * 100; from = to; return w > 0 ? `<i style="width:${w.toFixed(2)}%;background:var(--${t})"></i>` : ''; }).join('');
+  return `<div class="hr-rate">
+      <button type="button" class="btn hr-step" data-hnudge="-0.25" aria-label="Lower the rate by 25 cents (Shift: by $1)">−</button>
+      <label class="hr-val"><span class="sr-only">Test crew hourly rate</span><span class="hr-cur">$</span><input id="hypo-rate" class="input" type="number" step="0.25" min="${HYPO_RATE_MIN}" max="${HYPO_RATE_MAX}" value="${rate.toFixed(2)}" aria-label="Test crew hourly rate" /><span class="hr-unit">/hr</span></label>
+      <button type="button" class="btn hr-step" data-hnudge="0.25" aria-label="Raise the rate by 25 cents (Shift: by $1)">+</button>
+    </div>
+    <div class="hr-slider">
+      <div class="hr-strip" aria-hidden="true">${strip}${med != null ? `<b class="hr-med" style="left:${pos(med)}%" title="${YEARS[STATE.year].label} median ${fmtRate(med)}"></b>` : ''}</div>
+      <input id="hypo-rate-slider" class="range" type="range" min="${lo}" max="${hi}" step="0.25" value="${Math.min(hi, Math.max(lo, rate))}" aria-label="Test crew hourly rate (slider)">
+      <div class="hr-scale"><span>$${lo}</span><span>median ${med != null ? fmtRate(med) : '—'}</span><span>$${hi}</span></div>
+    </div>
+    ${hypoClampNote ? `<div class="note-flag hr-clamp" role="status">${hypoClampNote}</div>` : ''}`;
+}
 function renderHypotheticalDDLTool() {
   const panel = $('hypo-panel');
   const h = STATE.hypoCrew;
   const placing = STATE.mode === 'hypo_placing';
-  const rateVal = (h ? h.rate : hypoDraftRate).toFixed(2);
+  const rate = h ? h.rate : hypoDraftRate;
+  // keep keyboard focus on the control that was used (the panel is rebuilt on every change)
+  const ae = document.activeElement;
+  const focusSel = ae && panel.contains(ae) ? (ae.id ? '#' + ae.id : ae.dataset.hnudge ? `[data-hnudge="${ae.dataset.hnudge}"]` : null) : null;
+  const prev = hypoPrevStanding && performance.now() - hypoPrevAt < 4000 ? hypoPrevStanding : null;
+  const av = fieldAvailability(DATA.crews, effectiveKeepFraction(STATE.plKey));
   panel.innerHTML = `
     <div class="panel-head">
       <div>
-        <div class="panel-title" style="color:var(--violet-text)">⚲ Hypothetical DDL</div>
-        <div class="panel-sub">${h ? esc(h.ddl) : 'Place a what-if crew on the map'}</div>
+        <div class="panel-title" style="color:var(--violet-text)">⚲ Test crew</div>
+        <div class="panel-sub">${h ? esc(h.ddl) : placing ? 'Click the map where it should be based' : 'Not placed yet'}</div>
       </div>
       <div class="panel-head-btns">
         <button class="panel-min" data-min title="Minimize">–</button>
@@ -2000,53 +2592,36 @@ function renderHypotheticalDDLTool() {
       </div>
     </div>
     <div class="panel-body">
-      <div class="hint">A fully-simulated competitor. Once placed it’s ranked by exact NICC cost and counted in incident, competitive-radius, moat &amp; rate-desert analysis — just like a real crew.</div>
-
-      <div class="section" style="border-top:none;padding-top:0">
-        <div class="section-title"><span><span class="accent">⚑</span> Placement</span></div>
-        <button id="hypo-place" data-toggle class="btn full ${placing ? 'active' : ''}">${placing ? 'Click the map to drop the pin… (Esc cancels)' : h ? 'Re-place pin' : 'Click map to place DDL'}</button>
-        ${h ? `<div class="hint" style="margin-top:6px">Location: ${h.lat.toFixed(3)}, ${h.lng.toFixed(3)}</div>` : ''}
+      <div class="section hr-sec" style="border-top:none;padding-top:0">
+        <div class="section-title"><span><span class="accent">$</span> Hourly rate</span>${infoDot('Test crew', `A what-if crew. Once placed it is ranked by the same cost formula as the real crews and counted in the incident table, competitive radius, crew coverage, company coverage and local rates. It never changes the real data or the availability threshold. Rates are kept between $${HYPO_RATE_MIN} and $${HYPO_RATE_MAX}: $10 beyond the lowest and highest rate in either contract year.`)}</div>
+        ${hypoRateControlHtml(rate)}
+        ${rateStandingHtml(rate, prev)}
+        ${h && av.cutoffRate != null && h.rate < av.cutoffRate
+          ? `<div class="hint geo-approx">Under the availability threshold (${fmtRate(av.cutoffRate)}/hr): like any crew that cheap it is treated as busy elsewhere, unless it is the crew being analyzed.</div>` : ''}
       </div>
-
       <div class="section">
-        <div class="section-title"><span><span class="accent">$</span> Rate ($/hr)</span></div>
-        <div class="nudge-row">
-          <button class="btn nudge" data-hnudge="-0.5">−50¢</button>
-          <button class="btn nudge" data-hnudge="-0.1">−10¢</button>
-          <input id="hypo-rate" class="input" type="number" step="0.01" min="1" value="${rateVal}" aria-label="Hypothetical crew hourly rate" />
-          <button class="btn nudge" data-hnudge="0.1">+10¢</button>
-          <button class="btn nudge" data-hnudge="0.5">+50¢</button>
-        </div>
+        <div class="section-title"><span><span class="accent">⚑</span> Base</span>${h ? `<span class="filter-readout">${h.lat.toFixed(3)}, ${h.lng.toFixed(3)}</span>` : ''}</div>
+        <button id="hypo-place" data-toggle class="btn full ${placing ? 'active' : ''}">${placing ? 'Click the map to drop the pin… (Esc cancels)' : h ? 'Move the pin' : 'Click the map to place it'}</button>
       </div>
-
       ${h ? `
-      <div class="section">
-        <div class="section-title"><span><span class="accent">◈</span> Standing in the field</span></div>
-        <div class="result-grid">
-          <div class="result-cell"><div class="rc-val">#${h.rank}</div><div class="rc-label">Rate rank</div></div>
-          <div class="result-cell"><div class="rc-val"><span class="tdot" style="background:var(--${h.color})"></span>${capitalize(h.color)}</div><div class="rc-label">Tier</div></div>
-          <div class="result-cell"><div class="rc-val">${fmtMoney(h.base_cost)}</div><div class="rc-label">Base cost</div></div>
-        </div>
-        <div class="hint" style="margin-top:6px">Live in incident, competitive-radius, moat &amp; coverage analysis. Adjust the rate or re-place the pin above; everything recomputes instantly.</div>
-        <div class="btn-row" style="margin-top:9px">
-          <button id="hypo-remove" class="btn full">Remove hypothetical DDL</button>
-        </div>`
-      : `<div class="hint">Set a rate, then place the pin. Default $${HYPO_CONFIG.defaultRate.toFixed(2)} ≈ field median.</div>`}
-      ${h ? `
-      <div class="section">
-        <button id="hypo-open-planner" class="btn full"><span class="accent"><svg class="i i-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg></span>&nbsp; Open in Planning workspace</button>
-        <div class="hint" style="margin-top:5px">What it should charge, where it could be based, and whether it adds new ground (press <b>P</b>).</div>
+      <div class="section btn-row hr-actions">
+        <button id="hypo-open-planner" class="btn btn-primary">Study it in the Planner</button>
+        <button id="hypo-remove" class="btn">Remove</button>
       </div>` : ''}
     </div>`;
   panel.hidden = false; dockNote(panel.id);
   wireMinimize(panel);
+  if (focusSel) { const f = el(focusSel, panel); if (f) f.focus({ preventScroll: true }); }
 
   el('[data-pc]', panel).addEventListener('click', closeHypoTool);
   $('hypo-place').addEventListener('click', () => enterHypoPlacement());
   const rateInput = $('hypo-rate');
   rateInput.addEventListener('change', () => commitHypoRate(parseFloat(rateInput.value)));
-  panel.querySelectorAll('.nudge[data-hnudge]').forEach(b =>
-    b.addEventListener('click', () => commitHypoRate((parseFloat(rateInput.value) || hypoDraftRate) + parseFloat(b.dataset.hnudge))));
+  const slider = $('hypo-rate-slider');
+  slider.addEventListener('input', () => { rateInput.value = parseFloat(slider.value).toFixed(2); });
+  slider.addEventListener('change', () => commitHypoRate(parseFloat(slider.value)));
+  panel.querySelectorAll('[data-hnudge]').forEach(b =>
+    b.addEventListener('click', (e) => commitHypoRate((parseFloat(rateInput.value) || hypoDraftRate) + parseFloat(b.dataset.hnudge) * (e.shiftKey ? 4 : 1))));
   if ($('hypo-remove')) $('hypo-remove').addEventListener('click', removeHypoCrew);
   if ($('hypo-open-planner')) $('hypo-open-planner').addEventListener('click', () => openPlanner('hypo'));
 }
@@ -2103,7 +2678,7 @@ function placeHypoCrew(lat, lng) {
   // Placed from the Planner: it becomes the Planner's subject. The Hypo DDL panel is only
   // refreshed if it is already open — rendering it used to OPEN it, which is how a panel
   // nobody asked for kept appearing after a placement.
-  if (hypoPlaceOrigin === 'planner') plannerSubjectKind = 'hypo';
+  if (hypoPlaceOrigin === 'planner') { plannerSubjectKind = 'hypo'; plannerFocus = 'crew'; }
   // Added to a company from Coverage: it is being studied as an addition to that company, so
   // the Planner's "competing as" starts there instead of at "new company". One click changes
   // it back, and the Planner states which is in force.
@@ -2115,10 +2690,15 @@ function placeHypoCrew(lat, lng) {
 
 /* Apply a new rate to the (placed) hypo DDL, keeping its location. */
 function commitHypoRate(rate) {
-  if (isNaN(rate) || rate <= 0) return;
-  // The box says min $1 but a typed value / −50¢ nudge was not held to it; sub-$1 rates are
-  // meaningless here and broke the planner's sweep grid (empty grid → panel failed to render).
-  hypoDraftRate = Math.max(1, Math.round(rate * 100) / 100);
+  if (isNaN(rate)) { refreshHypoToolIfOpen(); refreshPlannerIfOpen(); return; }   // put the box back
+  // Third pass: held to $35–$100 ($10 beyond the real span of both contract years). A typed
+  // $500 used to be accepted and $0.50 silently became $1.00; now the panel says what it did.
+  const asked = Math.round(rate * 100) / 100;
+  const kept = Math.min(HYPO_RATE_MAX, Math.max(HYPO_RATE_MIN, asked));
+  hypoClampNote = kept !== asked ? `${fmtRate(asked)} is outside the range the test crew can take; it is set to ${fmtRate(kept)} (rates are kept between $${HYPO_RATE_MIN} and $${HYPO_RATE_MAX}).` : '';
+  const before = rateStanding(STATE.hypoCrew ? STATE.hypoCrew.rate : hypoDraftRate);
+  hypoPrevStanding = before; hypoPrevAt = performance.now();
+  hypoDraftRate = kept;
   if (STATE.hypoCrew) {
     const { lat, lng } = STATE.hypoCrew;
     const wasSelected = STATE.selectedCrew && STATE.selectedCrew.id === HYPO_CONFIG.id;
@@ -2162,11 +2742,11 @@ function handleHypoMarkerClick() {
 
 /* ============================================================
    Part 1 planning tools — shared scenario state + three output panels
-   (rate sweep, candidate DDL finder, redundancy). All ranking flows
+   (rate optimizer, candidate DDL finder, redundancy). All ranking flows
    through the unmodified engine via planner.js composition helpers; this
    block owns only UI state, panel rendering, and chunked run driving.
-   Nothing here executes unless its tool is opened and Run is clicked, so
-   existing outputs are untouched while these tools are inactive.
+   Nothing here executes unless the Planner is open, so existing outputs are
+   untouched while it is closed.
    ============================================================ */
 
 /* -- Shared planning state (module lets, mirroring the coverage-state pattern) -- */
@@ -2174,17 +2754,17 @@ let hypoScenario = 'probe';     // 'probe' | 'add' | 'replace' (approved scenari
 let hypoReplaceIds = new Set(); // explicit replacement scope for 'replace'
 let plannerBand = 'top10';      // competitiveness band: top5 | top10 | top20 (NO top-30)
 let plannerThreshold = 50;      // X% — share of sampled points that must sit in the band
-let plannerRateGrid = { min: 56, max: 66, step: 1 }; // user-visible, user-editable
-// Site finder's sample radius. Starts at the moat reach (350 mi) so a site's headroom there is
-// measured over the same distance as the rate sweep's (2026-11-29; it was 200 mi, and the same
-// test read about $1.50 higher at 200 mi than at 350 mi). Still a user setting.
-let plannerRadius = MOAT_CONFIG.maxRadius;
-let plannerMaxCandidates = 40;  // finder bound: nearest-K candidate sites
-let finderSort = 'headroom';    // 'headroom' | 'volume' | 'desert'
+let plannerRadius = ZONE_SIM.defaultRadius;          // sample radius (same bounds as zone sim)
+let plannerMaxCandidates = 40;  // bases question: the nearest K existing crew bases
+let finderSort = 'limit';       // 'limit' | 'share' | 'going'
 let plannerJob = null;          // active chunked run (cancel handle)
+let optimizerRun = null;        // last optimizer result snapshot
 let finderRun = null;           // last finder result snapshot
 let redundRun = null;           // last redundancy result snapshot
 let auditRun = null;            // last company-audit result snapshot
+// Test-crew rate bounds (third pass): $10 either side of the lowest / highest rate in either
+// contract year ($37.93–$99.00 today). A typed rate outside is pulled back and the panel says so.
+const HYPO_RATE_MIN = 35, HYPO_RATE_MAX = 100;
 let cushionRun = null;          // last external-threat-cushion result snapshot
 let cushionDrawn = false;       // cushion cells currently on the map (for teardown)
 let sweepRun = null;            // last rate-sweep result snapshot (Step 3)
@@ -2204,53 +2784,68 @@ let cushionThinPerDay = (() => {
 })();
 // Workspace UI state (the planner now lives in its own dedicated panel).
 let plannerOpen = false;        // Planning workspace panel open
-let plannerTool = 'sweep';      // 'sweep' | 'cushion' | 'finder' | 'redund'
+let plannerTool = 'optimizer';  // 'optimizer' | 'finder' | 'redund'
 let plannerSubjectKind = 'hypo';// preferred subject: 'real' | 'hypo' (resolver falls back)
 let redundMode = 'placement';   // 'placement' (subject vs company) | 'audit' (company internal)
+// Third pass: what the Planner is about. 'crew' = the real crew or test crew picked below;
+// 'company' = a whole company (the company audit). plannerHypoCompany = the company a test
+// crew joins when Coverage has not chosen one (default: the home company).
+let plannerFocus = 'crew';
+let realScenario = 'probe';      // a real crew: 'probe' (market as it is) | 'replace' (some sister crews removed)
+let plannerHypoCompany = null;
+let auditPinned = null;          // crew id whose cells stay outlined after a row click
+let auditDrawnFor = null;        // the audit run whose cells are on the map
 let finderSelectedKey = null;   // finder row/marker linkage
 
 const PLANNER_BANDS = [['top5', 'Top-5'], ['top10', 'Top-10'], ['top20', 'Top-20']];
 // Scenario metadata: label, full sentence, and a badge color (reused by the pill).
 const SCENARIO_META = {
-  probe:   { label: 'Probe',   color: '#38bdf8', full: 'New company (probe) — scored vs the unmodified market' },
-  add:     { label: 'Add',     color: '#10b981', full: 'Add to company (injection) — company field exempt from thinning' },
-  replace: { label: 'Replace', color: '#f59e0b', full: 'Replace crews (injection) — replaced crews removed from the field' },
+  probe:   { label: 'Stand-alone',    color: '#38bdf8', full: 'Stand-alone — ranked against every other crew as the market is' },
+  add:     { label: 'Joins company',  color: '#10b981', full: 'Joins a company — that company\'s crews are on its side: never set aside by the availability assumption, and counted as sister crews, not rivals' },
+  replace: { label: 'Replaces crews', color: '#f59e0b', full: 'Replaces crews — the ticked company crews leave the field; the rest of the company is on its side' },
 };
-// Tool applicability (deliverable C) — shown in the UI so routing is explicit.
+// What each question's detail shows, for the info note at the top of it.
 const TOOL_INFO = {
-  finder:    { name: 'Candidate finder', applies: 'Real crew or hypothetical, as a rate template',
-    q: 'Which existing home bases nearby would give a crew at these rates the most room?' },
-  redund:    { name: 'Redundancy', applies: 'Real crew or hypothetical vs a company — or a whole-company audit',
-    q: 'Does this crew add new competitive ground for the company, or cover what its other crews already hold?' },
-  cushion:   { name: 'External-threat cushion', applies: 'Real crew or hypothetical (single subject)',
-    q: 'How safely does it hold the ground it holds today — the $/day gap to the best competitor from another company?' },
-  sweep:     { name: 'Rate sweep', applies: 'Real crew or hypothetical (single subject) — cliffs & sibling inheritance',
-    q: 'How high can the rate go and still land in the chosen band (top-5 / 10 / 20) across its map — and as it moves, where is ground lost, gained or passed to a sister crew, and at which rate does it fall off a cliff?' },
+  optimizer: { name: 'Rate', q: 'For each rank band, the highest rate at which the crew still ranks in it at the chosen share of the sample points around its base. Worked out exactly from the ranking formula, to the cent, with every other crew at its published rate and base. It shows how the ranking responds to a rate. It is not a price recommendation: it knows nothing about costs, margins, or whether a crew is available or chosen.' },
+  sweep:     { name: 'Rate on the map', q: 'As the rate moves up or down, where ground is kept, lost, gained or passed to a sister crew, and at which steps it changes sharply. “Ground” is the map cells where it ranks in the top 20.' },
+  cushion:   { name: 'Other companies', q: 'Which companies have a crew in the top 20 around its base, and, in the map cells where this crew is itself top-20, how many dollars a day cheaper it is than the cheapest crew of another company.' },
+  finder:    { name: 'Bases', q: 'The rate question asked again at the existing crew bases nearest to it: where would a crew at this rate hold its standing to a higher rate? The app does not know whether a site is available, what it costs, or whether the agreement allows it.' },
+  redund:    { name: 'Its company', q: 'Does this crew reach ground its company’s other crews do not, or ground they already reach? Shared ground is not waste: it is backup when a crew is committed.' },
 };
-/* The Planner is organised by QUESTION, one on screen at a time (2026-11-29). The owner's
-   report: five tool tabs plus a scenario switch plus four inputs, all at once, is confusing.
-
-   ONE RATE TOOL (owner's decision, same day). There used to be two: the Optimizer (a table of
-   band shares over a rate grid, sampled on ~100 points within 200 mi) and the Sweep (the map
-   as the rate moves, on the 350-mi moat lattice). Measured on 110 FY2026 crews they ranked
-   crews identically (r = 0.98) but the Optimizer's passing rate was higher in 160 of 162
-   cases, by ~$1.50, purely because of the shorter distance. They are now one tool on one
-   distance: the Rate sweep also reports the RATE HEADROOM (the highest swept rate at which the
-   crew is still in the band in at least X% of its map cells), read off the ranks the sweep
-   already computes — see sweepHeadroom(). No rank, cost or thinning rule changed.
-   The Cushion ("Margin") stays as a second view of the rate question. */
+/* The Planner is organised by QUESTION (2026-11-29), and since 2026-12-18 each question is
+   listed with its answer: the quick ones are worked out as soon as a crew is picked, the
+   heavier ones in the background, so nothing waits behind a Run button. Opening a question
+   shows the picture behind its answer and where to go next. */
 const PLANNER_QUESTIONS = [
-  { key: 'rate',    label: 'What should it charge?',   tools: ['sweep', 'cushion'] },
+  // 2026-11-30: "What should it charge?" read as price advice. The tools show how the ranking
+  // formula responds to a rate; the user sets the rate.
+  { key: 'rate',    label: 'How does its rate affect its standing?', tools: ['optimizer', 'sweep'] },
+  { key: 'rivals',  label: 'How does it compare with other companies?', tools: ['cushion'] },
   { key: 'site',    label: 'Where could it be based?', tools: ['finder'] },
-  { key: 'overlap', label: 'Does it add new ground?',  tools: ['redund'] },
+  { key: 'overlap', label: 'What does it add to its company?',  tools: ['redund'] },
 ];
+/* The words depend on the subject: a real crew already has a base and a company. */
+function questionLabel(q, subj) {
+  const real = subj && !subj.crew.hypo;
+  if (q.key === 'site') return real ? 'Where else could it be based?' : 'Where could it be based?';
+  if (q.key === 'overlap') return real ? 'What does it add to its company?' : 'What would it add to a company?';
+  return q.label;
+}
 const RATE_VIEWS = {
-  sweep:   ['Rate sweep', 'Rate headroom, and the map as the rate moves: ground kept, lost, gained or passed to a sister crew'],
-  cushion: ['Margin',     'Where it undercuts every other company, and by how many dollars a day'],
+  optimizer: ['Chart', 'Its standing around its base at every rate'],
+  sweep:     ['Map', 'The map as the rate moves: ground kept, lost, gained or passed to a sister crew'],
 };
+/* A company as the subject has two questions of its own. */
+const CO_QUESTIONS = [
+  { key: 'corates', label: 'How do its crews stand on rate?' },
+  { key: 'audit',   label: 'Which crews cover the same ground?' },
+];
+let plannerCoTool = 'corates';
+let coRatesRun = null;          // last company rate table
+let coRatesSort = 'room';       // 'room' | 'rate' | 'limit'
 const questionOf = (tool) => PLANNER_QUESTIONS.find(q => q.tools.includes(tool)) || PLANNER_QUESTIONS[0];
-let lastRateTool = 'sweep';          // the rate view to come back to
-const plFold = { scn: false, inputs: false };   // which "change…" folds the user has opened
+let lastRateTool = 'optimizer';      // the rate view to come back to
+const plFold = { target: false, scn: false, inputs: false, finder: false, cushion: false, sweep: false };   // which "change…" folds the user has opened
 
 /* ---------- Shared honesty affordances (display-only) ----------
    ASSUME_HTML: the Phase-1 short label (unchanged wording) plus a universal
@@ -2262,13 +2857,14 @@ const ASSUMPTIONS_DETAILS = `
   <details class="assume"><summary>Assumptions</summary><div>
     Straight-line air miles at 50 mph — no roads, terrain, or drive time
     · +3 h mobilization buffer
-    · cost basis = 20-person crew × 14-day rotation × 8 h/day
-    · availability (PL) = deterministic thinning — the cheapest share of the field is removed entirely, not probabilistically
+    · ranking cost = the agreement's formula as quoted in the project's research brief: 20 people × 14-hour shift × 8-day assignment, plus round-trip air miles at 50 mph (a ranking device, not pay)
+    · exact cost ties share a rank (the agreement settles them by a drawing; the app shows the best place a tied crew could draw)
+    · availability = an assumption: crews priced under the scenario's threshold are treated as committed elsewhere, all together, nationally. The PL shares are not calibrated; 2026 orders often went to crews well down the list
     · competitors are static (no re-pricing response)
-    · the analyzed subject is always available (Model D exemption)
+    · the crew being analyzed is always treated as available
     · demand assumed uniform across US land area (ocean, Canada and Mexico are not sampled)
   </div></details>`;
-const ASSUME_HTML = `<div class="hint" style="margin-top:4px;opacity:.75">demand: uniform (v0) · competitors: static</div>${ASSUMPTIONS_DETAILS}`;
+const ASSUME_HTML = `<div class="hint" style="margin-top:4px;opacity:.75">every place counts the same · competitors keep their published rates</div>${ASSUMPTIONS_DETAILS}`;
 
 /* PL wording for stamps: "PL none" | "PL3" | "PL3 +20" (slider adds intensity). */
 /* `thin` is the sit-rep label when sit-rep thinning produced the numbers (the PL preset
@@ -2300,7 +2896,6 @@ function liveCtxParts() { return [YEARS[STATE.year].label, plStampText()]; }
    matching on id alone showed FY2026 results under an FY2025 crew, and an old hypo's
    results under a re-placed / re-rated one. The key pins year + id + location + rate. */
 function subjectKey(c) { return `${STATE.year}|${c.id}|${c.lat.toFixed(4)},${c.lng.toFixed(4)}|${c.rate}`; }
-function runIsFor(run, crew) { return !!run && !!crew && run.subjectKey === subjectKey(crew); }
 /* The app context a run was COMPUTED under, frozen into its snapshot so results and
    map legends keep telling the truth after the live year / PL / scenario changes. */
 /* `spec` (the composed scenario field) pins WHICH market the run saw: scenario + the
@@ -2312,38 +2907,23 @@ function specSig(spec) {
   return spec && spec.ok !== false
     ? `${spec.scenario}|${spec.mates.map(c => c.id).sort().join(',')}|${spec.removed.map(c => c.id).sort().join(',')}` : null;
 }
-function runCtx(spec = null, kind = 'tool') {
-  return { year: STATE.year, plKey: STATE.plKey, plSlider: STATE.plSlider, thin: sitrepStamp(), scenario: hypoScenario,
-    kind, specSig: specSig(spec), mates: spec && spec.mates ? spec.mates.length : 0, removed: spec && spec.removed ? spec.removed.length : 0 };
+/* The tool's own inputs: part of a result's key (plRunKey), so changing the radius, the
+   number of bases or a rate-map setting works the answer out again. */
+function toolInputsSig(tool) {
+  // band and share are read off a result when it is shown; only what the result is worked out FROM belongs here
+  if (tool === 'optimizer' || tool === 'leaders') return String(plannerRadius);
+  if (tool === 'finder') return JSON.stringify([plannerRadius, plannerMaxCandidates]);
+  if (tool === 'sweep') return JSON.stringify([sweepGridCfg, sweepNoisePct]);
+  if (tool === 'cushion') return String(cushionThinPerDay);
+  return null;
+}
+function runCtx(spec = null, kind = 'tool', tool = null) {
+  return { inputs: tool ? { tool, sig: toolInputsSig(tool) } : null, year: STATE.year, plKey: STATE.plKey, plSlider: STATE.plSlider, thin: sitrepStamp(), scenario: spec && spec.scenario ? spec.scenario : hypoScenario,
+    overlap: kind === 'overlap', kind: kind === 'overlap' ? 'tool' : kind, specSig: specSig(spec), mates: spec && spec.mates ? spec.mates.length : 0, removed: spec && spec.removed ? spec.removed.length : 0 };
 }
 function runCtxParts(ctx) { return ctx ? [YEARS[ctx.year].label, plStampText(ctx.plKey, ctx.plSlider, ctx.thin || null)] : liveCtxParts(); }
-/* One-line stamp above a results block: what it was computed under, and a plain
-   warning when the live settings have moved on since (results are kept, not hidden). */
-function runCtxBanner(run) {
-  const c = run && run.ctx;
-  if (!c) return '';
-  let moved = c.year !== STATE.year || c.plKey !== STATE.plKey || c.plSlider !== STATE.plSlider
-    || (c.thin || null) !== sitrepStamp();
-  let scen = null;
-  if (c.kind === 'tool' && c.specSig) {
-    const m = SCENARIO_META[c.scenario];
-    scen = `scenario: ${m ? m.label : c.scenario}${c.scenario !== 'probe' ? ` · ${c.mates} company crew${c.mates === 1 ? '' : 's'}${c.removed ? `, ${c.removed} replaced` : ''}` : ''}`;
-    if (specSig(buildPlannerSpec()) !== c.specSig) moved = true;   // scenario, company scope or replace set differs now
-  }
-  return ctxStamp(YEARS[c.year].label, plStampText(c.plKey, c.plSlider, c.thin || null), scen,
-    moved ? '<b style="color:var(--orange-text)">settings changed since this run — re-run to update</b>' : null);
-}
-// Candidate categories (deliverable D) — a categorical read from TWO already-shown
-// components (rate headroom position + low-rate band share). NOT a composite score.
-const CAT = {
-  premium:  { label: 'Premium',  color: '#a78bfa' },
-  balanced: { label: 'Balanced', color: '#14b8a6' },
-  volume:   { label: 'Volume',   color: '#f59e0b' },
-  none:     { label: '—',        color: '#94a3b8' },
-};
 const PLANNER_NUM_LABELS = {
   'pl-threshold': 'Share of sampled points that must land in the band, percent',
-  'pl-gmin': 'Rate grid minimum, dollars per hour', 'pl-gmax': 'Rate grid maximum, dollars per hour', 'pl-gstep': 'Rate grid step, dollars',
   'pl-radius': 'Sample radius in miles', 'pl-cushion-thin': 'Thin-cushion threshold, dollars per day',
   'pl-sweep-min': 'Sweep band lower bound, percent of current rate', 'pl-sweep-max': 'Sweep band upper bound, percent of current rate',
   'pl-sweep-step': 'Sweep step, dollars per hour', 'pl-sweep-noise': 'Cliff threshold, percent of current area',
@@ -2351,10 +2931,27 @@ const PLANNER_NUM_LABELS = {
 const plannerNum = (id, val, step, min, max, w = 62) =>
   `<input id="${id}" class="input" type="number" step="${step}" min="${min}" max="${max}" value="${val}" style="width:${w}px" aria-label="${PLANNER_NUM_LABELS[id] || id}">`;
 
-function cancelPlannerJob() { if (plannerJob) { plannerJob.cancel(); plannerJob = null; hideProgress(); } }
+function cancelPlannerJob({ byUser = false } = {}) {
+  if (plannerJob) {
+    plannerJob.cancel(); plannerJob = null;
+    // Only a Cancel the user pressed keeps a run from starting again by itself.
+    if (!byUser) plAutoTried.delete(plannerJobTool);
+    if (!plannerJobBg) hideProgress();
+    plannerJobTool = null; plannerJobBg = false;
+  }
+  // Every Planner run, overlay and year switch comes through here: the company check gives way
+  // too, so only one job ever owns the progress chip (and its Cancel). Review finding 2026-11-30.
+  if (coPosJob) cancelCompanyPosition();
+}
 
-/* Real market = the live crew set minus any injected hypo (non-destructive). */
+/* Real crews only (no hypothetical) — the candidate-site pool. */
 function plannerRealCrews() { return DATA.crews.filter(c => !c.hypo); }
+/* The market a Planner subject competes in: every crew on the map, INCLUDING a placed
+   hypothetical. It used to drop the hypothetical, so with one placed the crew panel, the
+   moat and the incident table counted it as a competitor while the Planner did not
+   (T2C593 with a cheaper hypothetical on its base: radius top-10 0% vs Headroom 48% at the
+   same rate). When the hypothetical is itself the subject the engine skips it by id. */
+function plannerMarketCrews() { return DATA.crews; }
 
 /* Company scope (approved): the Coverage panel's selected-crew set.
    With TWO companies in the Coverage panel that set holds both companies' crews, but
@@ -2374,7 +2971,32 @@ function plannerCompanySide(subjCrew) {
 function plannerScopeCrews(subjCrew = (plannerSubject() || {}).crew) {
   const all = [...coverageSelectedIds].map(id => DATA.byId[id]).filter(c => c && !c.hypo);
   const side = plannerCompanySide(subjCrew);
-  return side ? all.filter(c => coverageGroupOf(c.id) === side) : all;
+  const picked = side ? all.filter(c => coverageGroupOf(c.id) === side) : all;
+  // Nothing picked in Coverage (2026-11-30): a real crew's company is its own company, so use
+  // it instead of sending the user to the Coverage panel first. Without a subject, the home
+  // company. A hypothetical still needs a company chosen for it.
+  if (subjCrew && !subjCrew.hypo && !picked.some(c => c.company === subjCrew.company)) {
+    // 2026-11-30 (review): Coverage holding ANOTHER company used to make a real crew's
+    // "vs its company" check run against that company's crews.
+    return ownCompanyCrews(subjCrew.company);
+  }
+  if (!picked.length) {
+    if (!subjCrew) { const home = homeCompanyName(); if (home) return ownCompanyCrews(home); }
+    // A test crew joins the company chosen for it in the Planner (home company by default).
+    else if (subjCrew.hypo) { const co = plannerHypoCompanyName(); if (co) return ownCompanyCrews(co); }
+  }
+  return picked;
+}
+function ownCompanyCrews(company) { return DATA.crews.filter(c => !c.hypo && c.company === company); }
+/* Where the company scope came from, for the result text. */
+function plannerScopeSource() {
+  // Read from the scope actually used, so the words cannot drift from the crews compared.
+  const sc = plannerScopeCrews();
+  const fromCoverage = sc.length > 0 && sc.every(c => coverageSelectedIds.has(c.id));
+  const subj = plannerSubject();
+  if (fromCoverage) return 'the crews selected in Coverage';
+  if (subj && subj.crew.hypo && sc.length) return `${plainCompany(sc[0].company)} (chosen in the Planner)`;
+  return 'its own company' + (coverageSelectedIds.size ? ' (Coverage holds another company)' : ' (nothing selected in Coverage)');
 }
 /* Plain-words note for the planner when the Coverage selection spans two companies. */
 function plannerDuoNote(subjCrew = (plannerSubject() || {}).crew) {
@@ -2390,23 +3012,35 @@ function plannerDuoNote(subjCrew = (plannerSubject() || {}).crew) {
 
 /* Compose the scenario field spec from current UI state (planner.js does the
    composition; the engine does all ranking). */
-function buildPlannerSpec() {
+/* Third pass: a REAL crew is ranked as the market is ('probe'), or with some of its sister
+   crews removed ('replace'). "New company" and "joins a company" describe a crew that does
+   not exist yet, so they apply to the test crew only. */
+function scenarioFor(subj) {
+  if (subj && !subj.crew.hypo) return realScenario;
+  return hypoScenario;
+}
+function plannerHypoCompanyName() {
+  const n = plannerHypoCompany || homeCompanyName();
+  return n && DATA.crews.some(c => !c.hypo && c.company === n) ? n : null;
+}
+function buildPlannerSpec(scenario = scenarioFor(plannerSubject()), keepFraction = null) {
   // The subject cannot replace itself: ticked, it used to be listed as "replaced" while its
   // own numbers were computed exactly as in Add (removed, then put back as the subject).
   const subj = plannerSubject();
   const replaceIds = subj ? new Set([...hypoReplaceIds].filter(id => id !== subj.crew.id)) : hypoReplaceIds;
   return composeScenarioField({
-    scenario: hypoScenario,
-    realCrews: plannerRealCrews(),
+    scenario,
+    realCrews: plannerMarketCrews(),
     scopeCrews: plannerScopeCrews(),
     replaceIds,
     plKey: STATE.plKey,
+    keepFraction,
   });
 }
 
-/* Crews left in the field after thinning (thinFieldGlobal drops floor(n × (1 − keep))). */
+/* Crews left in the field after thinning (the engine's own thinning, not a re-derivation). */
 function plannerFieldSize(spec) {
-  return spec.keep >= 1 ? spec.field.length : spec.field.length - Math.floor(spec.field.length * (1 - spec.keep));
+  return spec.keep >= 1 ? spec.field.length : thinFieldGlobal(spec.field, spec.keep).length;
 }
 /* Human-readable context line for a run snapshot (inputs are always shown). */
 function plannerContextHtml(spec, extra = '') {
@@ -2423,14 +3057,16 @@ function plannerContextHtml(spec, extra = '') {
 }
 
 /* The reason a scenario can't run yet (scope problems are surfaced, never guessed). */
+/* What a scenario still needs, for the answer line of each question. */
+function plBlockedWords() {
+  const sp = buildPlannerSpec();
+  return sp.ok ? '' : sp.reason === 'no-replace' ? 'Tick the crews it replaces first.' : 'Choose its company first.';
+}
 function plannerBlockedHtml(spec) {
   if (spec.reason === 'no-scope') return `
-    <div class="hint">This scenario needs a company scope — the crews selected in the
-    <b>Company coverage</b> panel. None are selected.</div>
-    <button id="planner-open-cov" class="btn full" style="margin-top:7px">Open Coverage panel</button>`;
+    <div class="hint">Pick the company it belongs to above (or in the <b>Coverage</b> panel).</div>`;
   if (spec.reason === 'no-replace') return `
-    <div class="hint">Replace scenario: mark at least one company crew as replaced
-    (checklist in the Hypo DDL panel), so old crews are not silently left active.</div>`;
+    <div class="hint">Tick at least one crew in the list above to take out of the field, so no crew is silently left active.</div>`;
   return `<div class="hint">Scenario not ready.</div>`;
 }
 
@@ -2438,7 +3074,8 @@ function plannerBlockedHtml(spec) {
    Planning workspace — one dedicated panel (subject picker · scenario ·
    tool switcher · inputs · results · map linkage). Everything below is UI +
    run driving; every rank/cost/share comes from the unmodified engine via
-   planner.js. Nothing runs unless the workspace is open and a Run is clicked.
+   planner.js. Nothing runs unless the workspace is open; while it is, each question is
+   worked out as soon as its subject and settings are known (2026-12-18: no Run buttons).
    ============================================================ */
 
 /* ---- Subject model (deliverable B): a real selected crew and/or the hypo. */
@@ -2456,7 +3093,7 @@ function plannerSubject() {
 
 /* ---- Workspace open/close ---- */
 function openPlanner(preferKind) {
-  if (preferKind && plannerSubjectOptions().some(o => o.kind === preferKind)) plannerSubjectKind = preferKind;
+  if (preferKind && plannerSubjectOptions().some(o => o.kind === preferKind)) { plannerSubjectKind = preferKind; plannerFocus = 'crew'; }
   plannerOpen = true;
   $('btn-planner').classList.add('active');
   renderPlannerPanel();
@@ -2473,9 +3110,11 @@ function togglePlanner() {
 function closePlanner() {
   plannerOpen = false;
   cancelPlannerJob();
+  MapView.clearAuditCells(); auditDrawnFor = null; auditPinned = null;
   MapView.clearPlannerSites();
   clearCushionLayer();
   clearSweepLayer();
+  plLayerKey = null;
   $('btn-planner').classList.remove('active');
   closePanel('planner-panel');
 }
@@ -2497,321 +3136,739 @@ function renderPlannerPanelSoon() {
   document.addEventListener('pointerup', () => setTimeout(() => refreshPlannerIfOpen(), 0), { once: true });
 }
 
+/* ---- Run identity (2026-12-18): results follow the settings ----
+   Every result carries the key of what it was worked out for: the tool, the subject (year,
+   id, base, rate), the scenario and its company crews, the availability setting, the test
+   crew on the map (it competes with every real crew), and the tool's own inputs. A result
+   is shown only while its key matches the screen, and is worked out again when it does not.
+   The panel no longer shows results under a "settings changed, re-run" flag, and a real
+   crew's results can no longer survive a test crew being placed, moved or re-rated (before
+   this they did, unflagged). */
+const fieldSig = () => (STATE.hypoCrew ? subjectKey(STATE.hypoCrew) : '');
+function plToolSpec(tool, subj) { return tool === 'redund' ? buildPlannerSpec(redundScenario(subj)) : buildPlannerSpec(); }
+function plRunKey(tool, subj, spec = plToolSpec(tool, subj)) {
+  if (!subj || !spec || spec.ok === false) return null;
+  return [tool, subjectKey(subj.crew), specSig(spec), STATE.plKey, STATE.plSlider, sitrepStamp() || '', fieldSig(), toolInputsSig(tool) || '', tool === 'redund' ? plannerScopeSource() : ''].join('|');   // the overlap result names where its company crews came from
+}
+const plRuns = () => ({ optimizer: optimizerRun, finder: finderRun, redund: redundRun, cushion: cushionRun, sweep: sweepRun });
+/* The tool's result for the subject and settings on screen, or null. */
+function plReady(tool, subj) {
+  const key = plRunKey(tool, subj), run = plRuns()[tool];
+  return key && run && run.key === key ? run : null;
+}
+function coRunKey(tool) {
+  const sc = companyFocusScope();
+  if (!sc.name || !sc.crews.length) return null;
+  return [tool, STATE.year, sc.crews.map(c => c.id).sort().join(','), STATE.plKey, STATE.plSlider, sitrepStamp() || '', fieldSig(), tool === 'corates' ? plannerRadius : ''].join('|');
+}
+function coReady(tool) {
+  const key = coRunKey(tool), run = tool === 'audit' ? auditRun : coRatesRun;
+  return key && run && run.key === key ? run : null;
+}
+
+/* ---- Answers without a Run button ----
+   After each render: the question on screen is worked out first (with the progress chip and
+   its Cancel), then the other questions quietly, one job at a time. A run the user stopped
+   is not started again behind their back; the panel offers a button instead. */
+const plAutoTried = new Map();   // tool -> key of the run already started for it
+let plannerJobTool = null;       // which tool the running job belongs to
+let plannerJobBg = false;        // a quiet background run (no progress chip)
+function plStart(tool, opts) {
+  if (tool === 'finder') runFinder(opts);
+  else if (tool === 'redund') runRedundancy(opts);
+  else if (tool === 'cushion') runCushion(opts);
+  else if (tool === 'sweep') runSweepTool(opts);
+  else if (tool === 'corates') runCompanyRates(opts);
+  else if (tool === 'audit') runCompanyAudit(opts);
+}
+function plannerAutoRun() {
+  if (!plannerOpen || $('planner-panel').hidden) return;
+  const company = plannerFocus === 'company';
+  const subj = company ? null : plannerSubject();
+  if (!company && !subj) return;
+  const front = company ? plannerCoTool : plannerTool;
+  const order = (company ? [front, 'corates', 'audit'] : [front, 'cushion', 'finder', 'redund'])
+    .filter((t, i, a) => t !== 'optimizer' && a.indexOf(t) === i);
+  for (const tool of order) {
+    const active = tool === front;
+    if (tool === 'sweep' && !active) continue;                 // the rate map is a map view: only when asked for
+    if (tool === 'redund' && redundScenario(subj) === 'probe') continue;
+    const key = company ? coRunKey(tool) : plRunKey(tool, subj);
+    if (!key) continue;
+    const have = company ? (tool === 'audit' ? auditRun : coRatesRun) : plRuns()[tool];
+    if (have && have.key === key) continue;
+    if (plannerJob) {
+      // a quiet run for another question gives way to the one on screen
+      if (active && plannerJobBg && plannerJobTool !== tool) cancelPlannerJob();
+      else return;
+    }
+    if (plAutoTried.get(tool) === key) continue;
+    plAutoTried.set(tool, key);
+    plStart(tool, { bg: !active });
+    if (plannerJob) return;
+  }
+}
+/* A run finished. The question on screen is redrawn; a background one only fills in its
+   answer line, so nothing the user is reading or dragging is rebuilt under the pointer. */
+function plannerRunDone(tool) {
+  if (!plannerOpen || $('planner-panel').hidden) return;
+  const front = plannerFocus === 'company' ? plannerCoTool : plannerTool;
+  if (tool === front) renderPlannerPanelSoon();
+  else { updateQuestionAnswers(); plannerAutoRun(); }
+}
+function updateQuestionAnswers() {
+  const panel = $('planner-panel');
+  if (plannerFocus === 'company') {
+    panel.querySelectorAll('[data-qa]').forEach(n => { n.innerHTML = coAnswerHtml(n.dataset.qa); });
+    return;
+  }
+  const subj = plannerSubject();
+  if (!subj) return;
+  panel.querySelectorAll('[data-qa]').forEach(n => { n.innerHTML = questionAnswerHtml(n.dataset.qa, subj); });
+}
+/* "Working…" for a result that is on its way, or a button when the run was stopped. */
+function plPendingHtml(tool, key, text, btnId) {
+  const running = plannerJob && plannerJobTool === tool;
+  if (!running && plAutoTried.get(tool) === key) return `<div class="pl-pending"><span>Stopped before it finished.</span> <button type="button" id="${btnId}" class="btn btn-sm">Run it</button></div>`;
+  return `<div class="pl-pending" role="status"><span class="pl-spin" aria-hidden="true"></span>${text}</div>`;
+}
+const plWait = (t) => `<span class="pl-q-wait">${t}</span>`;
+function plAnswerPending(tool, key, text) {
+  if (!key) return plWait(plBlockedWords() || 'Choose its company first.');
+  const running = plannerJob && plannerJobTool === tool;
+  return plWait(!running && plAutoTried.get(tool) === key ? 'Not worked out. Open to run it.' : text);
+}
+
+/* ---- The cost-gap and rate-map cells belong to the question on screen ----
+   Drawn when their question is open and its result is current, taken off when another
+   question is opened. Drawn once per result: if the user then turns on an overlay, the
+   overlay keeps the map until the question is opened again or its result changes. */
+let plLayerKey = null;
+function syncPlannerMap() {
+  const subj = plannerFocus === 'company' ? null : plannerSubject();
+  const tool = subj && plannerOpen ? plannerTool : null;
+  const run = tool === 'cushion' || tool === 'sweep' ? plReady(tool, subj) : null;
+  const drawable = run && (tool === 'sweep' || (run.summary && run.summary.heldCells > 0));
+  if (!drawable) {
+    if (cushionDrawn || sweepDrawn) releasePlannerLayers();
+    plLayerKey = null;
+    return;
+  }
+  if (plLayerKey === run.key) return;
+  plLayerKey = run.key;
+  if (tool === 'sweep') { drawSweepMap(); return; }
+  if (STATE.activeOverlay) clearActiveOverlay();
+  sweepDrawn = false; MapView.clearSweepHighlight();
+  MapView.showCushionCells(run.crew, run.cells, run.thinPerDay);
+  showCushionLegend(run.crew, run.thinPerDay, run.ctx);
+  cushionDrawn = true;
+  syncMarkerNeutral();
+}
+
 function renderPlannerPanel() {
   const panel = $('planner-panel');
   const prevBody = el('.panel-body', panel);
   const prevScroll = prevBody ? prevBody.scrollTop : 0;   // rebuilt below — keep the user's place
   const ae = document.activeElement;                       // …and keyboard focus (arrow-keying the sweep slider)
   const focusId = ae && ae.id && panel.contains(ae) ? ae.id : null;
+  const focusNudge = ae && panel.contains(ae) && ae.dataset && ae.dataset.pnudge ? ae.dataset.pnudge : null;
+  const focusQ = ae && panel.contains(ae) && ae.dataset && ae.dataset.q ? ae.dataset.q : null;
   const subj = plannerSubject();
-  const info = TOOL_INFO[plannerTool];
+  if (plannerTool === 'redund' && redundMode === 'audit') { plannerFocus = 'company'; plannerCoTool = 'audit'; redundMode = 'placement'; }
+  const company = plannerFocus === 'company';
   const activeQ = questionOf(plannerTool);
   if (RATE_VIEWS[plannerTool]) lastRateTool = plannerTool;
-  const subLabel = subj ? (subj.kind === 'hypo' ? 'hypothetical' : subj.crew.id) : 'no crew picked';
+  const subLabel = company ? `${plainCompany(plannerCompanyFocusName() || 'no company')} · ${CO_QUESTIONS.find(q => q.key === plannerCoTool).label}`
+    : subj ? `${subj.kind === 'hypo' ? 'test crew (hypothetical)' : subj.crew.id} · ${questionLabel(activeQ, subj)}` : 'no crew picked';
   panel.innerHTML = `
     <div class="panel-head">
       <div>
         <div class="panel-title"><span class="accent"><svg class="i i-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg></span> Planner</div>
-        <div class="panel-sub">${esc(subLabel)} · ${activeQ.label}</div>
+        <div class="panel-sub">${esc(subLabel)}</div>
       </div>
       <div class="panel-head-btns">
-        <button class="panel-min icon-btn" id="pl-export" title="Export run snapshots (JSON) — analyst record of every run's inputs and results" aria-label="Export run snapshots as JSON"><svg class="i i-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg></button>
+        <button class="panel-min icon-btn" id="pl-export" title="Export the results (JSON) — a record of each answer's inputs and figures" aria-label="Export the results as JSON"><svg class="i i-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg></button>
         <button class="panel-min" data-min title="Minimize">–</button>
         <button class="panel-close" data-pc="planner-panel" title="Close (P / Esc)">×</button>
       </div>
     </div>
     <div class="panel-body">
       ${subjectSectionHtml(subj)}
-      <div class="pl-qnav" id="pl-tools" role="group" aria-label="What do you want to know?">
-        <div class="pl-qrow">${PLANNER_QUESTIONS.map(q => `<button type="button" class="pl-q${q === activeQ ? ' active' : ''}" data-q="${q.key}"${q.key === 'rate' ? '' : ` data-tool="${q.tools[0]}"`} aria-pressed="${q === activeQ}">${q.label}</button>`).join('')}</div>
-        <div class="pl-views"${activeQ.key === 'rate' ? '' : ' hidden'}>
-          <span class="pl-views-l">View</span>
-          <div class="seg" role="group" aria-label="Ways to look at the rate question">${PLANNER_QUESTIONS[0].tools.map(k => `<button class="seg-btn${plannerTool === k ? ' active' : ''}" data-tool="${k}" title="${esc(RATE_VIEWS[k][1])}">${RATE_VIEWS[k][0]}</button>`).join('')}</div>
-        </div>
+      ${company ? companyBodyHtml() : !subj ? '' : `
+      <div class="pl-qlist" id="pl-tools" role="group" aria-label="What do you want to know?">
+        ${PLANNER_QUESTIONS.map(q => `<button type="button" class="pl-q${q === activeQ ? ' active' : ''}" data-q="${q.key}"${q.key === 'rate' ? '' : ` data-tool="${q.tools[0]}"`} aria-pressed="${q === activeQ}">
+          <span class="pl-q-t">${questionLabel(q, subj)}</span><span class="pl-q-a" data-qa="${q.key}">${questionAnswerHtml(q.key, subj)}</span></button>`).join('')}
       </div>
-      <div class="pl-toolq"><b>${info.name}.</b> ${info.q}</div>
-      ${toolBodyHtml(subj)}
+      ${toolBodyHtml(subj)}`}
     </div>`;
   panel.hidden = false; dockNote(panel.id);
   const body = el('.panel-body', panel);
   if (body && prevScroll) body.scrollTop = prevScroll;
   if (focusId && $(focusId)) $(focusId).focus({ preventScroll: true });
+  if (focusNudge) { const f = el(`[data-pnudge="${focusNudge}"]`, panel); if (f) f.focus({ preventScroll: true }); }
+  if (focusQ) { const f = el(`.pl-q[data-q="${focusQ}"]`, panel); if (f) f.focus({ preventScroll: true }); }
   wireMinimize(panel);
   wirePlannerWorkspace(panel);
   drawFinderSites();
+  syncAuditMap();
+  syncPlannerMap();
+  plannerAutoRun();
 }
 
-function subjectSectionHtml(subj) {
-  const opts = plannerSubjectOptions();
-  const placing = STATE.mode === 'hypo_placing';
-  if (!opts.length) return `
-    <div class="section" style="border-top:none;padding-top:0">
-      <div class="section-title"><span><span class="accent">◎</span> Crew</span></div>
-      <div class="hint">Pick the crew to study: click a row in the crew list or a dot on the map — or place a hypothetical crew.</div>
-      <button id="pl-new-hypo" class="btn full${placing ? ' active' : ''}" data-toggle style="margin-top:7px"><span style="color:var(--violet)">⚲</span>&nbsp; ${placing ? 'Click the map to place it… (Esc cancels)' : 'Place a hypothetical crew'}</button>
-    </div>`;
-  const seg = opts.length > 1
-    ? `<div class="seg" id="pl-subject">${opts.map(o => `<button class="seg-btn${subj && subj.kind === o.kind ? ' active' : ''}" data-subj="${o.kind}">${o.kind === 'hypo' ? 'Hypothetical' : esc(o.crew.id)}</button>`).join('')}</div>` : '';
-  const c = subj.crew;
-  const where = subj.kind === 'hypo' ? (c.hucc_name || 'placement') : c.hucc;
-  // The hypothetical is edited right here — no trip to the Hypothetical DDL panel.
-  const hypoCtl = subj.kind === 'hypo' ? `
-      <div class="ic-row ic-filters pl-hypo-ctl">
-        <span class="ic-label">Rate</span>
-        <input id="pl-hypo-rate" class="input" type="number" step="0.01" min="1" value="${c.rate.toFixed(2)}" style="width:78px" aria-label="Hypothetical crew hourly rate">
-        <span class="hint">$/hr</span>
-        <button id="pl-hypo-place" class="btn btn-sm${placing ? ' active' : ''}" data-toggle title="Click, then click the map where it should be based">${placing ? 'Click the map…' : 'Move it'}</button>
-        <button id="pl-hypo-remove" class="btn btn-sm" title="Take the hypothetical crew out of the field">Remove</button>
-      </div>`
-    : !STATE.hypoCrew ? `<button id="pl-new-hypo" class="link-btn" type="button" style="margin-top:5px">${placing ? 'Click the map to place it… (Esc cancels)' : '+ or study a hypothetical crew: place one on the map'}</button>` : '';
-  return `
-    <div class="section" style="border-top:none;padding-top:0">
-      <div class="section-title"><span><span class="accent">◎</span> Crew</span>
-        <span class="filter-readout">${subj.kind === 'hypo' ? 'hypothetical' : 'real crew'}</span></div>
-      ${seg}
-      <div class="hint" style="margin-top:6px"><b>${esc(c.id)}</b> · ${fmtRate(c.rate)}/hr · ${esc(where)}<br>${esc(c.ddl)}</div>
-      ${hypoCtl}
-      ${plannerStandingHtml(subj)}
-    </div>`;
+/* The top of an open question: its short name, the rate question's two views, and one note
+   that holds the definition and the settings the answer was worked out under. */
+function detailHeadHtml(tool, spec = null, extra = '') {
+  const info = TOOL_INFO[tool];
+  const views = RATE_VIEWS[tool]
+    ? `<div class="seg seg-sm pl-views" role="group" aria-label="Ways to look at the rate question">${PLANNER_QUESTIONS[0].tools.map(k => `<button class="seg-btn${plannerTool === k ? ' active' : ''}" data-tool="${k}" title="${esc(RATE_VIEWS[k][1])}">${RATE_VIEWS[k][0]}</button>`).join('')}</div>` : '';
+  const ctx = spec && spec.ok !== false ? `<br><br>${plannerContextHtml(spec, extra)}` : '';
+  return `<div class="pl-dhead"><span class="pl-dhead-t">${info.name}</span>${views}${infoDot(info.name, `${info.q}${ctx}`)}</div>`;
 }
-
-/* Where the crew stands right now, before any tool is run: in how many of the map cells
-   within the moat radius it ranks top-20 (and top-10) at the current setting. Same lattice,
-   field and rank as the Rate map view at the crew's own rate, so the two always agree.
-   Two in three sampled crews are top-20 NOWHERE at PL none — the rate map, margin and
-   new-ground views then come back empty, which the panel now says before you run them. */
-const plannerStandCache = new Map();
-function plannerStanding(subj) {
+const bandLabel = (k = plannerBand) => PLANNER_BANDS.find(([b]) => b === k)[1];
+const bandN = (k = plannerBand) => ({ top5: 5, top10: 10, top20: 20 }[k]);
+const pct0 = (v) => v.toFixed(0) + '%';
+/* The company a subject belongs to, if any (a test crew set up as a new company has none). */
+function subjectCompany(subj) {
   if (!subj) return null;
-  const spec = buildPlannerSpec();
-  if (!spec.ok) return null;
-  const key = [subjectKey(subj.crew), specSig(spec), STATE.plKey, STATE.plSlider, sitrepStamp() || ''].join('|');
-  let v = plannerStandCache.get(key);
-  if (!v) {
-    const crew = subj.crew, none = new Set();
-    const eff = effectiveFieldFor(crew, spec.field, spec.keep);
-    const cells = sweepLattice(crew).map(([la, ln]) => sweepCellRow(crew, la, ln, eff, none));
-    const st = cells.length ? runSweep(crew, [crew.rate], cells)[0] : { heldCount: 0, ranks: [] };
-    let top10 = 0;
-    for (const r of st.ranks) if (r <= 10) top10++;
-    v = { cells: cells.length, held: st.heldCount, top10 };
-    if (plannerStandCache.size > 40) plannerStandCache.clear();
-    plannerStandCache.set(key, v);
-  }
-  return v;
-}
-function plannerStandingHtml(subj) {
-  const v = plannerStanding(subj);
-  if (!v || !v.cells) return '';
-  const at = esc(plStampText()), mi = MOAT_CONFIG.maxRadius;
-  if (v.held === 0) return `<div class="note-flag pl-stand" id="pl-stand" data-held="0">At ${at}, <b>${esc(subj.crew.id)}</b> is not in the top ${MOAT_CONFIG.bandOuter} anywhere within ${mi} mi. Its map, the <b>Margin</b> view and the <b>new ground</b> view are empty at this rate. Run the <b>rate sweep</b> to see what rate would get it in, or raise the preparedness level.</div>`;
-  return `<div class="hint pl-stand" id="pl-stand" data-held="${v.held}">At ${at} it ranks top-${MOAT_CONFIG.bandOuter} in <b>${v.held}</b> of ${v.cells} map cells within ${mi} mi (top-10 in ${v.top10}).</div>`;
+  if (!subj.crew.hypo) return subj.crew.company;
+  if (hypoScenario === 'probe') return null;
+  const sc = plannerScopeCrews();
+  return sc.length ? sc[0].company : null;
 }
 
-/* Scenario chooser + company scope + replacement checklist (shared by every tool
-   that composes a market field). */
-function scenarioCompanyLabel() {
-  const side = plannerCompanySide((plannerSubject() || {}).crew);
-  const name = side === 'B' ? coverageCompanyB : (coverageCompanyA || coverageCompanyB);
-  return name ? esc(plainCompany(name)) : 'the company picked in Coverage';
+/* ---- The answer line under each question ---- */
+function questionAnswerHtml(key, subj) {
+  const bl = bandLabel();
+  if (key === 'rate') {
+    const r = rateRun(subj);
+    if (!r) return plWait(plBlockedWords() || 'Choose its company first.');
+    if (!r.limits.n) return `No US land within ${r.radius} mi to rank it on.`;
+    const a = rateAnswer(r);
+    if (a.lim.unbounded) return `${bl} at any rate: fewer than ${bandN()} other crews are available.`;
+    return `${bl} at <b>${pct0(a.shareNow)}</b> of nearby places · holds it up to <b>${fmtRate(a.lim.rate)}</b>`;
+  }
+  if (key === 'rivals') {
+    const L = leadersFor(subj);
+    if (!L) return plWait(plBlockedWords() || 'Choose its company first.');
+    if (!L.n) return `No US land within ${L.radius} mi to rank it on.`;
+    const mine = subjectCompany(subj);
+    const other = L.companies.find(c => c.company !== mine);
+    return `Top-${L.band} at <b>${pct0(L.subjectShare)}</b> of nearby places${other ? ` · ${esc(plainCompany(other.company).replace(/,?\s*(?:LLC|Inc\.?)?\s*dba\s.*$/i, ''))} leads at <b>${pct0(other.share)}</b>` : ''}`;
+  }
+  if (key === 'site') {
+    const r = plReady('finder', subj);
+    if (!r) return plAnswerPending('finder', plRunKey('finder', subj), 'Checking the nearest bases…');
+    const s = finderSummary(r, subj);
+    if (!s.cur || s.cur.limVal == null) return `${s.others} nearby bases checked.`;
+    return s.better
+      ? `<b>${s.better}</b> of ${s.others} nearby base towns hold ${bl.toLowerCase()} to a higher rate · best <b>${esc(s.best.town)} +${fmtRate(s.best.diff)}</b>`
+      : `None of the ${s.others} nearest base towns holds ${bl.toLowerCase()} to a higher rate.`;
+  }
+  // overlap
+  if (redundScenario(subj) === 'probe') return 'A new company has no sister crews to compare with.';
+  const spec = plToolSpec('redund', subj);
+  if (!spec.ok) return plWait(plBlockedWords() || 'Choose its company first.');
+  const mates = spec.mates.filter(c => c.id !== subj.crew.id);
+  const co = mates.length ? esc(plainCompany(mates[0].company)) : 'its company';
+  if (!mates.length) return 'It is its company’s only crew.';
+  const r = plReady('redund', subj);
+  if (!r) return plAnswerPending('redund', plRunKey('redund', subj, spec), `Comparing with ${mates.length} ${co} crews…`);
+  const f = r.fold;
+  if (f.pctNew == null) return `Not in the top ${f.band} in any map cell, so there is no ground to compare.`;
+  if (f.hypoCompetitiveCells === 1) return subj.crew.hypo
+    ? `Its only top-${f.band} cell ${f.newReach ? 'would be new ground for' : 'is already reached by'} ${co}`
+    : `Its only top-${f.band} cell has ${f.newReach ? 'no other' : 'another'} ${co} crew behind it`;
+  return subj.crew.hypo
+    ? `<b>${f.newReach}</b> of its ${f.hypoCompetitiveCells} top-${f.band} cells would be new ground for ${co}`
+    : `<b>${f.newReach}</b> of its ${f.hypoCompetitiveCells} top-${f.band} cells have no other ${co} crew behind them`;
 }
-function scenarioSectionHtml() {
+
+/* Third pass: the subject comes first, as three choices: the real crew that is open, its
+   company (the company audit), or a test crew. What each choice CHANGES is stated under it. */
+let plannerAuditCompany = null;   // set when Coverage's "Company overlap audit" opened the audit
+function plannerCompanyFocusName() {
+  if (plannerAuditCompany && ownCompanyCrews(plannerAuditCompany).length) return plannerAuditCompany;
+  const real = STATE.selectedCrew && !STATE.selectedCrew.hypo ? STATE.selectedCrew : null;
+  if (real) return real.company;
+  return coverageCompanyA || homeCompanyName() || null;
+}
+/* The company audit's crews: the ones ticked in Coverage for that company (two or more), or
+   else the whole company. Said on screen either way. */
+function companyFocusScope() {
+  const name = plannerCompanyFocusName();
+  if (!name) return { name: null, crews: [], all: 0, fromCoverage: false };
+  const own = ownCompanyCrews(name);
+  const picked = own.filter(c => coverageSelectedIds.has(c.id));
+  const fromCoverage = picked.length >= 2 && picked.length < own.length;
+  return { name, crews: fromCoverage ? picked : own, all: own.length, fromCoverage };
+}
+function subjectSectionHtml(subj) {
+  const placing = STATE.mode === 'hypo_placing';
+  const real = STATE.selectedCrew && !STATE.selectedCrew.hypo ? STATE.selectedCrew : null;
+  const coName = plannerCompanyFocusName();
+  const kind = plannerFocus === 'company' ? 'company' : subj ? subj.kind : null;
+  const btn = (k, label, value, extra = '') => `<button type="button" class="pl-subj${kind === k ? ' active' : ''}" data-subj="${k}" aria-pressed="${kind === k}"${extra}><span class="pls-k">${label}</span><span class="pls-v">${value}</span></button>`;
+  const seg = `<div class="pl-subjects" id="pl-subject" role="group" aria-label="What to study">
+      ${btn('real', 'Crew', real ? esc(real.id) : 'none open', real ? '' : ' disabled title="Open a crew from the list or the map first"')}
+      ${btn('company', 'Company', coName ? esc(plainCompany(coName)) : 'none', coName ? '' : ' disabled')}
+      ${STATE.hypoCrew ? btn('hypo', 'Test crew', `${fmtRate(STATE.hypoCrew.rate)}/hr`)
+        : `<button type="button" id="pl-new-hypo" class="pl-subj${placing ? ' active' : ''}" data-toggle><span class="pls-k">Test crew</span><span class="pls-v">${placing ? 'Click the map to place it' : '+ place one'}</span></button>`}
+    </div>`;
+  let card = '';
+  if (kind === 'company') {
+    const sc = companyFocusScope();
+    card = `<div class="pl-card"><b>${esc(plainCompany(sc.name))}</b> · ${sc.all} crew${sc.all === 1 ? '' : 's'} in ${YEARS[STATE.year].label}${sc.fromCoverage ? ` · ${sc.crews.length} ticked in Coverage` : ''}</div>`;
+  } else if (!subj) {
+    card = `<div class="hint" style="margin-top:6px">Open a crew from the list or the map, or place a test crew, to study it.</div>`;
+  } else if (subj.kind === 'real') {
+    const c = subj.crew;
+    const repl = realScenario === 'replace';
+    card = `<div class="pl-card"><b>${esc(c.id)}</b> · ${fmtRate(c.rate)}/hr · ${esc(c.hucc_name || c.hucc)} · ${esc(plainCompany(c.company))}
+        <div class="hint" id="pl-raterank">${rateRankWords(c)}</div></div>
+      <div class="pl-scn-row">
+        <div class="seg seg-sm" id="pl-scenario" role="group" aria-label="Market to rank it in">
+          <button class="seg-btn${repl ? '' : ' active'}" data-scn="probe">Market as it is</button>
+          <button class="seg-btn${repl ? ' active' : ''}" data-scn="replace">Without some sister crews</button>
+        </div>
+        ${infoDot('Which market', `<b>Market as it is</b>: ranked against every other crew in ${YEARS[STATE.year].label}, its own company's crews included, with the availability assumption applied to everyone. <br><br><b>Without some sister crews</b>: the ${esc(plainCompany(c.company))} crews you tick leave the field (a consolidation what-if); the rest of the company is on its side and kept available.`)}
+      </div>
+      ${repl ? replaceChecklistHtml(subj) : ''}`;
+  } else {
+    card = hypoCardHtml(subj, placing);
+  }
+  return `<div class="section pl-subject-sec" style="border-top:none;padding-top:0">${seg}${card}</div>`;
+}
+/* The crews of the subject's company that a "replace" scenario takes out, as a checklist. */
+function replaceChecklistHtml(subj) {
   const scope = plannerScopeCrews();
-  const subjId = (plannerSubject() || { crew: {} }).crew.id;
-  const spec = buildPlannerSpec();
+  const subjId = subj.crew.id;
   const nRepl = scope.filter(c => c.id !== subjId && hypoReplaceIds.has(c.id)).length;
-  const scopeBlock = hypoScenario === 'probe' ? '' : `
-    <div class="hint" style="margin-top:6px">Company scope: <b>${scope.length}</b> crew${scope.length === 1 ? '' : 's'}
-      from the Coverage selection${scope.length ? '' : ' — <b>none selected</b>'}. <a href="#" id="pl-open-cov">Open Coverage…</a></div>
-    ${plannerDuoNote()}
-    ${hypoScenario === 'replace' && scope.length ? `
-    <div class="cov-crewlist" style="margin-top:6px;max-height:120px">
+  if (!scope.length) return '';
+  return `<div class="cov-crewlist pl-repl" style="margin-top:6px;max-height:120px">
       ${scope.filter(c => c.id !== subjId).map(c => `<label class="cov-crew"><input type="checkbox" data-replace="${esc(c.id)}"${hypoReplaceIds.has(c.id) ? ' checked' : ''}>
         <span class="tdot" style="background:var(--${c.color})"></span><span class="cov-crew-id">${esc(c.id)}</span>
-        <span class="hint">replace</span><span class="rate-badge ${c.color}">${fmtRate(c.rate)}</span></label>`).join('')}
+        <span class="hint">leaves</span><span class="rate-badge ${c.color}">${fmtRate(c.rate)}</span></label>`).join('')}
     </div>
-    <div class="hint" style="margin-top:4px">${nRepl} marked replaced — removed from the field, never silently active.${
-      scope.some(c => c.id === subjId) ? ` ${esc(subjId)} is the subject, so it is not offered here.` : ''}</div>` : ''}`;
-  // One sentence says who the crew is competing as; the three-way choice and its company
-  // details sit behind "change" unless something there needs attention.
-  const as = hypoScenario === 'probe' ? 'a <b>new company</b>, against the market as it is'
-    : hypoScenario === 'add' ? `an <b>addition to ${scenarioCompanyLabel()}</b> (${scope.length} crew${scope.length === 1 ? '' : 's'})`
-    : `a <b>replacement in ${scenarioCompanyLabel()}</b> (${nRepl} crew${nRepl === 1 ? '' : 's'} replaced)`;
-  const open = plFold.scn || !spec.ok || hypoScenario === 'replace';
-  return `
-    <details class="section pl-fold" data-fold="scn"${open ? ' open' : ''}>
-      <summary><span>Competing as ${as}</span><span class="pl-change">change</span></summary>
-      <div class="seg" id="pl-scenario" style="margin-top:8px">
-        <button class="seg-btn${hypoScenario === 'probe' ? ' active' : ''}" data-scn="probe" title="A new company entering: scored against the market exactly as it is">New company</button>
-        <button class="seg-btn${hypoScenario === 'add' ? ' active' : ''}" data-scn="add" title="An existing company adds this crew: that company's crews are its sisters, never thinned out">Joins a company</button>
-        <button class="seg-btn${hypoScenario === 'replace' ? ' active' : ''}" data-scn="replace" title="An existing company swaps crews: the ones you tick leave the field">Replaces crews</button>
+    <div class="hint" style="margin-top:4px">${nRepl} ticked to leave the field.</div>`;
+}
+/* Test crew: rate + place, then "Who runs it?" as three choices on one line, with what the
+   chosen one changes said under it (2026-12-18: three paragraphs were on screen at once). */
+function hypoCardHtml(subj, placing) {
+  const c = subj.crew;
+  const N = plannerMarketCrews().filter(x => !x.hypo).length;
+  const sp = buildPlannerSpec(hypoScenario);
+  const coSc = plannerScopeCrews();
+  const coName = coSc.length ? plainCompany(coSc[0].company) : null;
+  const fromCov = coSc.length > 0 && coSc.every(x => coverageSelectedIds.has(x.id));
+  const pl = esc(plStampText());
+  const noPl = effectiveKeepFraction(STATE.plKey) >= 1 && !sitrepActive();
+  const avail = sp.ok ? plannerFieldSize(sp) : null;
+  const line = hypoScenario === 'probe' ? `Ranked against all ${N} real crews${noPl ? '' : ` (${avail} available at ${pl})`}. No crew is on its side.`
+    : hypoScenario === 'add' ? (sp.ok ? `${sp.mates.length} ${esc(coName)} crews are on its side: kept available, and counted as sister crews, not rivals.${noPl ? '' : ` ${avail} of ${sp.field.length} crews available.`}` : 'Pick its company below.')
+    : sp.ok ? `${sp.removed.length} ticked ${esc(coName)} crew${sp.removed.length === 1 ? '' : 's'} leave the field (${N} → ${N - sp.removed.length}); the other ${sp.mates.length} are on its side.`
+      : sp.reason === 'no-replace' ? `Tick the ${coName ? esc(coName) + ' ' : ''}crews it replaces below.` : 'Pick its company below.';
+  const opt = (k, title) => `<button type="button" class="seg-btn pl-aff${hypoScenario === k ? ' active' : ''}" data-scn="${k}" aria-pressed="${hypoScenario === k}">${title}</button>`;
+  const companies = companyList();
+  const picker = hypoScenario === 'probe' ? '' : fromCov
+    ? `<div class="hint" style="margin-top:6px">Company: <b>${esc(coName)}</b>, from the Coverage panel. ${plannerDuoNote()}</div>`
+    : `<label class="pl-aff-co"><span class="ic-label">Company</span>
+        <select id="pl-aff-co" class="input" aria-label="Company the test crew belongs to">${coSc.length ? '' : '<option value="" selected disabled>Choose a company…</option>'}${companies.map(co => `<option value="${esc(co.name)}"${coSc.length && co.name === coSc[0].company ? ' selected' : ''}>${esc(co.name)} (${co.count})</option>`).join('')}</select></label>`;
+  return `<div class="pl-card"><b>Test crew</b> · ${fmtRate(c.rate)}/hr · ${esc(c.hucc_name || 'placed point')}</div>
+    <div class="ic-row ic-filters pl-hypo-ctl">
+      <span class="ic-label">Rate</span>
+      <button type="button" class="btn btn-sm hr-step" data-pnudge="-0.25" aria-label="Lower the rate by 25 cents (Shift: by $1)">−</button>
+      <input id="pl-hypo-rate" class="input" type="number" step="0.25" min="${HYPO_RATE_MIN}" max="${HYPO_RATE_MAX}" value="${c.rate.toFixed(2)}" style="width:72px" aria-label="Test crew hourly rate">
+      <button type="button" class="btn btn-sm hr-step" data-pnudge="0.25" aria-label="Raise the rate by 25 cents (Shift: by $1)">+</button>
+      <button id="pl-hypo-place" class="btn btn-sm${placing ? ' active' : ''}" data-toggle title="Click, then click the map where it should be based">${placing ? 'Click the map…' : 'Move it'}</button>
+      <button id="pl-hypo-remove" class="btn btn-sm" title="Take the test crew out of the field">Remove</button>
+    </div>
+    <div class="pl-scn-row">
+      <span class="ic-label">Run by</span>
+      <div class="seg seg-sm pl-affs" id="pl-scenario" role="group" aria-label="Who runs the test crew">
+        ${opt('probe', 'New company')}${opt('add', 'Joins a company')}${opt('replace', 'Replaces crews')}
       </div>
-      <div class="hint" style="margin-top:5px">${SCENARIO_META[hypoScenario].full}.</div>
-      ${scopeBlock}
+      ${infoDot('Who runs it', `What the choice changes in the field the test crew is ranked in.<br><br><b>New company</b>: every real crew is a rival; the availability assumption applies to all of them.<br><b>Joins a company</b>: that company's crews are never set aside by the availability assumption and count as sister crews (not rivals) in the rate map, the cost gap and the company question. With no PL in force nobody is set aside, so its ranks match New company.<br><b>Replaces crews</b>: as Joins, and the crews you tick leave the field. The availability threshold is still worked out from the full market.`)}
+    </div>
+    <div class="hint pl-aff-d" id="pl-aff-d">${line}</div>
+    ${picker}
+    ${hypoScenario === 'replace' ? replaceChecklistHtml(subj) : ''}`;
+}
+
+/* The test behind the rate answers, as one sentence with its two numbers editable in place. */
+function targetLineHtml({ fold = true } = {}) {
+  const row = `<div class="pl-target-row" id="pl-target">
+      <span>In the band at</span><span class="nw">≥ ${plannerNum('pl-threshold', plannerThreshold, 5, 0, 100, 58)} %</span><span>of the places within</span><span class="nw">${plannerNum('pl-radius', plannerRadius, 25, ZONE_SIM.minRadius, ZONE_SIM.maxRadius, 66)} mi</span>
+      ${infoDot('The test', `“Places” are up to ${ZONE_SIM.points} sample points spread evenly inside the radius around the base; points in the ocean, Canada or Mexico are not counted. A rate holds a band when the crew ranks in it at that share of them or more. A target for comparing rates and bases, not a forecast of orders.`)}
+    </div>`;
+  if (!fold) return row;
+  return `<details class="pl-fold pl-target-fold" data-fold="target"${plFold.target ? ' open' : ''}>
+      <summary><span>“Holds” = in the band at <b>${plannerThreshold}%</b> or more of the places within <b>${plannerRadius} mi</b></span><span class="pl-change">change</span></summary>
+      ${row}
     </details>`;
 }
 
-/* Band + threshold + rate grid + radius — the site finder's test settings. */
-function inputsSectionHtml() {
-  const bandLabel = PLANNER_BANDS.find(([k]) => k === plannerBand)[1];
-  return `
-    <details class="section pl-fold" data-fold="inputs"${plFold.inputs ? ' open' : ''}>
-      <summary><span>Test: <b>${bandLabel}</b> at ≥ ${plannerThreshold}% of points · rates $${plannerRateGrid.min}–$${plannerRateGrid.max} by $${plannerRateGrid.step} · ${plannerRadius} mi</span><span class="pl-change">change</span></summary>
-      <div class="section-title" style="margin-top:8px"><span>Competitiveness target</span></div>
-      <div class="ic-row ic-filters">
-        <span class="ic-label">Band</span>
-        <div class="seg seg-sm" id="pl-band">${PLANNER_BANDS.map(([k, l]) => `<button class="seg-btn${plannerBand === k ? ' active' : ''}" data-band="${k}">${l}</button>`).join('')}</div>
-        <span class="ic-op" title="Share of sampled points that must land in the band">≥</span>${plannerNum('pl-threshold', plannerThreshold, 5, 0, 100, 52)}<span class="hint">%</span>
-      </div>
-      <div class="ic-row ic-filters"><span class="ic-label">Rate grid</span>${plannerNum('pl-gmin', plannerRateGrid.min, 0.25, 40, 90, 56)} <span class="ic-op">–</span> ${plannerNum('pl-gmax', plannerRateGrid.max, 0.25, 40, 90, 56)} <span class="hint">step</span> ${plannerNum('pl-gstep', plannerRateGrid.step, 0.05, 0.05, 10, 48)}</div>
-      <div class="ic-row ic-filters"><span class="ic-label">Radius</span>${plannerNum('pl-radius', plannerRadius, 25, ZONE_SIM.minRadius, ZONE_SIM.maxRadius, 56)}<span class="hint" title="Sample points inside the radius; points in the ocean, Canada or Mexico are not counted">mi · ${ZONE_SIM.landMask ? '≤' : ''}${ZONE_SIM.points} pts</span></div>
-    </details>`;
-}
-
-/* Dispatch to the active tool's body. */
+/* Dispatch to the open question's body. */
 function toolBodyHtml(subj) {
+  if (plannerTool === 'optimizer') return optimizerBodyHtml(subj);
   if (plannerTool === 'finder') return finderBodyHtml(subj);
   if (plannerTool === 'cushion') return cushionBodyHtml(subj);
   if (plannerTool === 'sweep') return sweepBodyHtml(subj);
   return redundBodyHtml(subj);
 }
 
-/* ============ Candidate finder — nearest-K real DDP sites × rate grid. ============ */
-function finderBodyHtml(subj) {
-  if (!subj) return '<div class="section"><div class="hint">Choose a subject above (its rate is the template carried to each candidate site).</div></div>';
+/* ============ Rate — exact limits at the crew's own base (2026-12-18) ============
+   Until now this question was answered by re-ranking the crew at a grid of test rates and
+   reporting the highest one that passed ("$54.00, the next tested rate fails"). The ranking
+   formula is linear in the crew's own rate, so the limit is known exactly (planner.js
+   rankLimitsAt): "$54.12". It is worked out when the crew is picked, for all three bands and
+   for every preparedness level, so the question is answered without a Run button. */
+const PL_ROW_KEYS = ['none', 'PL2', 'PL3', 'PL4', 'PL5'];
+const rateRunCache = new Map();
+function rateRun(subj) {
+  if (!subj) return null;
   const spec = buildPlannerSpec();
-  const { rates, truncated } = rateGrid(plannerRateGrid);
-  let run;
-  if (!spec.ok) run = plannerBlockedHtml(spec);
-  else {
-    const totalSites = candidateSites(plannerRealCrews()).length;
-    const k = Math.min(plannerMaxCandidates, totalSites);
-    const sims = k * rates.length;
-    const evals = sims * ZONE_SIM.points * plannerFieldSize(spec);
-    run = `${plannerContextHtml(spec)}
-      <div class="ic-row ic-filters" style="margin-top:6px"><span class="ic-label">Candidates</span>
-        <input id="pl-finder-max" class="input" type="number" step="5" min="5" max="${totalSites}" value="${plannerMaxCandidates}" style="width:62px" aria-label="Number of candidate sites">
-        <span class="hint">nearest of ${totalSites} real DDP sites to ${esc(subj.crew.id)}</span></div>
-      <div class="hint" style="margin-top:5px">Cost: ${k} sites × ${rates.length} rates${truncated ? ' (grid truncated)' : ''}
-        = ${sims} sims × ${ZONE_SIM.points} pts × ${plannerFieldSize(spec)} crews ≈ ${evals.toLocaleString()} exact engine evaluations —
-        never approximated; shrink candidates/rates to go faster.</div>
-      <button id="pl-run-finder" class="btn btn-primary full" style="margin-top:8px" ${rates.length ? '' : 'disabled'}>Run candidate search</button>`;
+  if (!spec.ok) return null;
+  const key = plRunKey('optimizer', subj, spec);
+  let r = rateRunCache.get(key);
+  if (!r) {
+    const h = subj.crew, scn = scenarioFor(subj);
+    const limits = rankLimitsAt(h, h.lat, h.lng, spec, plannerRadius);
+    // One row per preparedness level, each judged under the same scenario. The level in force
+    // reuses the limits above; with the intensity slider or sit-rep thinning on, the setting
+    // in force is none of the presets and gets its own first row.
+    const plain = STATE.plSlider === 0 && !sitrepActive();
+    const byPl = PL_ROW_KEYS.map(k => {
+      const live = plain && k === STATE.plKey;
+      const sp = live ? spec : buildPlannerSpec(scn, PL_CONFIG[k].keepFraction);
+      return { plKey: k, label: k === 'none' ? 'PL none' : k, keep: PL_CONFIG[k].keepFraction, live,
+        limits: live ? limits : (sp.ok ? rankLimitsAt(h, h.lat, h.lng, sp, plannerRadius) : null) };
+    });
+    if (!plain) byPl.unshift({ plKey: null, label: plStampText(), keep: effectiveKeepFraction(STATE.plKey), live: true, limits });
+    r = { key, tool: 'optimizer', crew: h, subjectId: h.id, subjectLabel: h.hypo ? 'the test crew' : h.id, subjectKey: subjectKey(h), ctx: runCtx(spec, 'tool', 'optimizer'),
+      currentRate: h.rate, radius: plannerRadius, spec, at: { lat: h.lat, lng: h.lng, ddl: h.ddl }, limits, byPl, answers: new Map() };
+    if (rateRunCache.size > 24) rateRunCache.clear();
+    rateRunCache.set(key, r);
   }
-  const results = runIsFor(finderRun, subj.crew) ? runCtxBanner(finderRun) + renderFinderResults(finderRun) : '';
-  return scenarioSectionHtml() + inputsSectionHtml() + `<div class="section">${run}<div id="pl-finder-results">${results}</div></div>`;
+  optimizerRun = r;
+  return r;
+}
+/* The answer for one band and share: the limit rate (confirmed to the cent against the
+   engine's own ranks), the share of places at the current rate, and the room between the two. */
+function rateAnswer(r, band = plannerBand, X = plannerThreshold) {
+  const k = band + '|' + X;
+  let a = r.answers.get(k);
+  if (!a) {
+    const check = (rate) => evalPlacement(r.crew, r.at.lat, r.at.lng, rate, r.spec, r.radius).share[band];
+    const lim = limitRate(r.limits, band, X, check);
+    a = { band, X, lim, shareNow: shareAtRate(r.limits, band, r.currentRate),
+      room: lim.rate == null ? null : Math.round((lim.rate - r.currentRate) * 100) / 100 };
+    r.answers.set(k, a);
+  }
+  return a;
+}
+const shareWords = (X) => (X === 50 ? 'half of them or more' : X === 100 ? 'all of them' : `${X}% of them or more`);
+function rateVerdictHtml(r, a) {
+  const who = esc(r.subjectLabel), Who = who.charAt(0).toUpperCase() + who.slice(1);
+  const blc = bandLabel(a.band).toLowerCase(), cur = fmtRate(r.currentRate);
+  if (a.lim.unbounded) return `<div class="verdict" id="pl-verdict"><b>${Who} ranks ${blc} at any rate here.</b> Fewer than ${bandN(a.band)} other crews are available at this setting.</div>`;
+  const now = `At ${cur}, ${who} ranks ${blc} at <b>${pct0(a.shareNow)}</b> of the places within ${r.radius} mi.`;
+  const d = fmtRate(Math.abs(a.room));
+  if (a.room >= 0) return `<div class="verdict" id="pl-verdict" data-room="${a.room}">${now} It would still rank ${blc} at ${shareWords(a.X)} up to <b>${fmtRate(a.lim.rate)}</b>${a.room >= 0.005 ? `, ${d} above its rate` : ', which is its rate'}.</div>`;
+  return `<div class="verdict verdict-warn" id="pl-verdict" data-room="${a.room}">${now} It would rank ${blc} at ${shareWords(a.X)} at <b>${fmtRate(a.lim.rate)} or less</b>, ${d} below its rate.</div>`;
+}
+/* The rates worth drawing: from where the hardest band is nearly always held to where the
+   easiest one is nearly never held, always with the current rate and the limit inside. */
+function rateWindow(r, a) {
+  const q = (key, p) => {
+    const s = Array.from(r.limits.thr[key]).filter(Number.isFinite).sort((x, y) => x - y);
+    return s.length ? s[Math.min(s.length - 1, Math.max(0, Math.round(p * (s.length - 1))))] : null;
+  };
+  const marks = [r.currentRate, a.lim.rate, q('top5', 0.04), q('top20', 0.96)].filter(v => v != null);
+  let lo = Math.floor(Math.min(...marks) - 0.75), hi = Math.ceil(Math.max(...marks) + 0.75);
+  if (hi - lo < 6) { const add = Math.ceil((6 - (hi - lo)) / 2); lo -= add; hi += add; }
+  return { lo: Math.max(1, lo), hi };
+}
+/* The rate question as a picture: x = the crew's rate, y = the share of nearby places where
+   it ranks in each band. Exact (read off the per-place limits), not a line through test
+   rates. Heavy line = the band chosen; dashed = the share it has to reach; ring = the limit. */
+function rateChartSvg(r, a, win) {
+  const W = 360, H = 176, L = 34, R = 12, T = 16, B = 26;
+  const { lo, hi } = win;
+  const x = (v) => L + (v - lo) / (hi - lo) * (W - L - R), y = (p) => T + (100 - p) / 100 * (H - T - B);
+  const step = hi - lo > 24 ? 0.1 : 0.05, n = Math.round((hi - lo) / step);
+  const bands = [['top20', 'Top-20'], ['top10', 'Top-10'], ['top5', 'Top-5']];
+  const path = (k) => {
+    let d = '';
+    for (let i = 0; i <= n; i++) { const v = lo + i * step; d += `${i ? 'L' : 'M'}${x(v).toFixed(1)},${y(shareAtRate(r.limits, k, v)).toFixed(1)}`; }
+    return d;
+  };
+  const grid = [0, 50, 100].map(p => `<line class="oc-grid" x1="${L}" x2="${W - R}" y1="${y(p).toFixed(1)}" y2="${y(p).toFixed(1)}"/><text class="oc-tick" x="${L - 5}" y="${(y(p) + 3.5).toFixed(1)}" text-anchor="end">${p}%</text>`).join('');
+  const every = Math.max(1, Math.ceil((hi - lo) / 6));
+  let xticks = '';
+  for (let v = lo; v <= hi; v += every) xticks += `<text class="oc-tick" x="${x(v).toFixed(1)}" y="${H - 8}" text-anchor="${v === lo ? 'start' : v + every > hi && v === hi ? 'end' : 'middle'}">$${v}</text>`;
+  const th = `<line class="oc-th" x1="${L}" x2="${W - R}" y1="${y(a.X).toFixed(1)}" y2="${y(a.X).toFixed(1)}"/><text class="oc-thl" x="${W - R}" y="${(y(a.X) - 4).toFixed(1)}" text-anchor="end">target ${a.X}%</text>`;
+  const cx = x(r.currentRate);
+  const now = `<line class="oc-now" x1="${cx.toFixed(1)}" x2="${cx.toFixed(1)}" y1="${T - 2}" y2="${H - B}"/><text class="oc-nowl" x="${cx.toFixed(1)}" y="${T - 6}" text-anchor="${cx > W - 60 ? 'end' : cx < L + 40 ? 'start' : 'middle'}">now ${fmtRate(r.currentRate)}</text>
+    <circle class="oc-dot ok" cx="${cx.toFixed(1)}" cy="${y(a.shareNow).toFixed(1)}" r="3.5"><title>Now, ${fmtRate(r.currentRate)}: ${bandLabel(a.band).toLowerCase()} at ${pct0(a.shareNow)} of places</title></circle>`;
+  const lim = a.lim.rate == null ? '' : (() => {
+    const lx = x(a.lim.rate), ly = y(shareAtRate(r.limits, a.band, a.lim.rate));
+    const right = lx < W - 70;
+    return `<circle class="oc-dot head" cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="5"><title>${fmtRate(a.lim.rate)}: the highest rate that keeps ${bandLabel(a.band).toLowerCase()} at ${a.X}% of places or more</title></circle>
+      <text class="oc-liml" x="${(lx + (right ? 8 : -8)).toFixed(1)}" y="${(ly - 7).toFixed(1)}" text-anchor="${right ? 'start' : 'end'}">${fmtRate(a.lim.rate)}</text>`;
+  })();
+  return `<figure class="opt-chart">
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Share of nearby places where it ranks in each band, as its rate goes from $${lo} to $${hi}. ${bandLabel(a.band)} at ${a.X}% or more holds up to ${a.lim.rate == null ? 'any rate' : fmtRate(a.lim.rate)}; its rate now is ${fmtRate(r.currentRate)}.">
+      ${grid}${xticks}${th}
+      ${bands.map(([k]) => `<path class="oc-line oc-${k}${k === a.band ? ' sel' : ''}" d="${path(k)}"/>`).join('')}
+      ${now}${lim}
+    </svg>
+    <figcaption class="oc-key">${bands.slice().reverse().map(([k, l]) => `<span class="${k === a.band ? 'sel' : ''}"><i class="oc-${k}"></i>${l}</span>`).join('')}<span><i class="oc-ring"></i>holds to</span></figcaption>
+  </figure>`;
+}
+/* The same answer at every preparedness level: when does this crew start to rank? */
+function ratePlRowsHtml(r, a) {
+  const bl = bandLabel(a.band), market = plannerMarketCrews();
+  const rows = r.byPl.map(p => {
+    if (!p.limits) return '';
+    const share = shareAtRate(p.limits, a.band, r.currentRate);
+    const lim = p.live ? a.lim : limitRate(p.limits, a.band, a.X);
+    const room = lim.rate == null ? null : Math.round((lim.rate - r.currentRate) * 100) / 100;
+    const fa = fieldAvailability(market, p.keep);
+    return `<tr class="${p.live ? 'me' : ''}" data-plrow="${p.plKey || 'live'}"${p.live ? ' aria-current="true"' : ''}>
+      <td><b>${esc(p.label)}</b>${p.live ? ' <span class="tag-now">now</span>' : ''}<div class="hint">${fa.kept} of ${fa.total} crews</div></td>
+      <td class="fd-share"><span class="fd-bar"><i style="width:${share.toFixed(0)}%"></i></span><span class="num">${pct0(share)}</span></td>
+      <td class="num"><b>${lim.unbounded ? 'any rate' : lim.rate == null ? '—' : fmtRate(lim.rate)}</b>${room == null ? '' : `<span class="fd-vs ${room >= 0 ? 'pos' : 'neg'}">${room >= 0 ? '+' : '−'}${fmtRate(Math.abs(room))}</span>`}</td></tr>`;
+  }).join('');
+  return `<div class="pl-sub-h">As more crews are committed ${infoDot('By preparedness level', `The same answer under each availability setting. At a higher preparedness level the app treats the cheapest crews as already committed elsewhere, so a dearer crew ranks higher and holds its standing to a higher rate. The shares of crews kept at each level are planning assumptions, not measured. “now” marks the setting in force; change it in the Availability box on the map. The small figure is the room between that limit and its rate today.`)}</div>
+    <table class="dtable pl-bypl" id="pl-bypl"><thead><tr><th>Available</th><th>${bl} at ${fmtRate(r.currentRate)}</th><th class="num">Holds ${bl.toLowerCase()} to</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+let optTableOpen = false;   // the rate table under the chart: closed until asked for, then remembered for the session
+function rateTableHtml(r, a, win) {
+  const set = new Set();
+  for (let v = win.lo; v <= win.hi; v++) set.add(v);
+  set.add(r.currentRate);
+  if (a.lim.rate != null) set.add(a.lim.rate);
+  const rates = [...set].sort((p, q) => p - q);
+  const rows = rates.map(rate => {
+    const s = { top5: shareAtRate(r.limits, 'top5', rate), top10: shareAtRate(r.limits, 'top10', rate), top20: shareAtRate(r.limits, 'top20', rate) };
+    const isCur = Math.abs(rate - r.currentRate) < 1e-9, isLim = a.lim.rate != null && Math.abs(rate - a.lim.rate) < 1e-9;
+    return `<tr${isLim ? ' class="row-head"' : ''}${isCur ? ' aria-current="true"' : ''}>
+      <td>${fmtRate(rate)}${isCur ? ' <span class="tag-now">now</span>' : ''}${isLim ? ' <span class="tag-now tag-lim">holds to</span>' : ''}</td>
+      <td class="num">${pct0(s.top5)}</td><td class="num">${pct0(s.top10)}</td><td class="num">${pct0(s.top20)}</td>
+      <td class="num">${s[a.band] >= a.X - 1e-9 ? '✓' : '—'}</td></tr>`;
+  }).join('');
+  return `<details class="opt-table"${optTableOpen ? ' open' : ''}><summary>Show the table</summary>
+    <table class="dtable" style="margin-top:7px"><thead><tr>
+      <th>Rate</th><th class="num">Top-5</th><th class="num">Top-10</th><th class="num">Top-20</th><th class="num">≥${a.X}%</th>
+    </tr></thead><tbody>${rows}</tbody></table></details>`;
+}
+function optimizerBodyHtml(subj) {
+  const spec = buildPlannerSpec();
+  if (!spec.ok) return detailHeadHtml('optimizer') + `<div class="section">${plannerBlockedHtml(spec)}</div>`;
+  const r = rateRun(subj);
+  const head = detailHeadHtml('optimizer', spec);
+  if (!r.limits.n) return head + `<div class="section"><div class="empty-state">No US land lies within ${r.radius} mi of this point, so there is nowhere to rank it. Widen the radius.</div>${targetLineHtml()}</div>`;
+  const a = rateAnswer(r);
+  const rungs = PLANNER_BANDS.map(([k, l]) => {
+    const x = rateAnswer(r, k);
+    return `<button type="button" class="pl-rung${plannerBand === k ? ' active' : ''}" data-band="${k}" aria-pressed="${plannerBand === k}"><span class="plr-k">${l}</span><span class="plr-v">${x.lim.unbounded ? 'any rate' : fmtRate(x.lim.rate)}</span></button>`;
+  }).join('');
+  const win = rateWindow(r, a);
+  return head + `<div class="section pl-rate" id="pl-opt-results">
+      <div class="pl-sub-h pl-ladder-h">Highest rate that holds each band</div>
+      <div class="pl-ladder" id="pl-band" role="group" aria-label="Rank band">${rungs}</div>
+      ${targetLineHtml()}
+      ${rateVerdictHtml(r, a)}
+      ${rateChartSvg(r, a, win)}
+      <div class="hint pl-caveat">How the ranking responds to a rate, not a price recommendation.</div>
+      ${ratePlRowsHtml(r, a)}
+      ${rateTableHtml(r, a, win)}
+      <div class="pl-next"><span class="pl-next-l">Next</span>
+        <button type="button" class="btn btn-sm" data-tool="sweep">See it on the map</button>
+        <button type="button" class="btn btn-sm" data-tool="finder">Try other bases</button>
+        <button type="button" class="btn btn-sm" data-tool="cushion">Who holds this ground</button>
+      </div>
+    </div>`;
 }
 
-function runFinder() {
+/* ============ Bases — the same exact limit at the nearest existing crew bases ============ */
+const siteTown = (site) => { const p = String(site.ddl || '').split(',').map(t => t.trim()).filter(Boolean); return p.length >= 3 ? p[p.length - 2] : site.label; };
+function runFinder({ bg = false } = {}) {
   const subj = plannerSubject();
   if (!subj) return;
   const spec = buildPlannerSpec();
-  if (!spec.ok) { renderPlannerPanel(); return; }
-  const { rates, truncated } = rateGrid(plannerRateGrid);
-  if (!rates.length) return;
+  if (!spec.ok) return;
   cancelPlannerJob();
-  const h = subj.crew;
-  const real = plannerRealCrews();
-  const sites = nearestSites(candidateSites(real), h.lat, h.lng, plannerMaxCandidates);
-  const items = [];
-  for (const site of sites) for (const rate of rates) items.push({ site, rate });
-  const bySite = new Map(sites.map(s => [s.key, []]));
+  const h = subj.crew, real = plannerRealCrews();
+  const hereKey = `${h.lat.toFixed(4)},${h.lng.toFixed(4)}`;
+  let sites = nearestSites(candidateSites(real), h.lat, h.lng, plannerMaxCandidates);
+  // A test crew placed between bases is not one of the sites: its own point goes first, so
+  // there is always a "where it is now" row to compare the others with.
+  if (!sites.some(s => s.key === hereKey)) sites = [{ key: hereKey, lat: h.lat, lng: h.lng, label: h.hucc_name || 'placed point', ddl: h.ddl || '', crews: [], dist: 0, free: true }, ...sites];
   const snapshot = {
-    subjectId: h.id, subjectKey: subjectKey(h), ctx: runCtx(spec),
-    grid: { ...plannerRateGrid, rates: rates.slice(), truncated },
-    band: plannerBand, threshold: plannerThreshold, radius: plannerRadius,
-    spec, anchor: { lat: h.lat, lng: h.lng, ddl: h.ddl }, t0: performance.now(),
+    key: plRunKey('finder', subj, spec), tool: 'finder', crew: h, subjectId: h.id, subjectLabel: h.hypo ? 'the test crew' : h.id, subjectKey: subjectKey(h), ctx: runCtx(spec, 'tool', 'finder'),
+    currentRate: h.rate, radius: plannerRadius, candidates: plannerMaxCandidates, spec,
+    anchor: { lat: h.lat, lng: h.lng, ddl: h.ddl, key: hereKey }, results: [], t0: performance.now(),
   };
   finderSelectedKey = null;
-  showProgress('Candidate search…');
-  plannerJob = runChunked(items, ({ site, rate }) => {
-    bySite.get(site.key).push(evalPlacement(h, site.lat, site.lng, rate, spec, snapshot.radius));   // snapshot, not the live input
+  plannerJobTool = 'finder'; plannerJobBg = bg;
+  if (!bg) showProgress('Checking bases…');
+  plannerJob = runChunked(sites, (site) => {
+    snapshot.results.push({ site, limits: rankLimitsAt(h, site.lat, site.lng, spec, snapshot.radius), desert: premiumViability(site.lat, site.lng, real, spec.plKey) });
   }, {
-    chunk: 1,
-    onProgress: (d, t) => setProgress(`Candidate search… ${Math.round(d / t * 100)}%`),
+    chunk: 4,
+    onProgress: (d, t) => { if (!bg) setProgress(`Checking bases… ${d}/${t}`); },
     onDone: () => {
-      plannerJob = null; hideProgress();
-      snapshot.results = sites.map(site => {
-        const rows = bySite.get(site.key).sort((a, b) => a.rate - b.rate);
-        return {
-          site, rows,
-          head: headroomFromRows(rows, snapshot.band, snapshot.threshold),
-          lowShare: rows[0].share[snapshot.band],
-          desert: premiumViability(site.lat, site.lng, real, snapshot.spec.plKey),
-        };
-      });
+      plannerJob = null; plannerJobTool = null; if (!bg) hideProgress();
       snapshot.elapsed = performance.now() - snapshot.t0;
       finderRun = snapshot;
-      renderPlannerPanel();
+      plannerRunDone('finder');
     },
   });
 }
-
-/* Categorical read (deliverable D) from two ALREADY-DISPLAYED components — the
-   rate-headroom position on the grid and the low-rate band share. Transparent
-   cutoffs, not a blended score. */
-function candidateCategory(x, grid) {
-  if (x.head.headroom == null) return { key: 'none', ...CAT.none };
-  // Position on the rates actually TESTED — on a truncated grid the nominal max was never
-  // reached, which made "Premium" impossible even for a site that held the band throughout.
-  const top = grid.rates && grid.rates.length ? grid.rates[grid.rates.length - 1] : grid.max;
-  const span = Math.max(grid.step, top - grid.min);
-  const h = (x.head.headroom - grid.min) / span; // 0..1 how far up the grid it still holds the band
-  const v = x.lowShare / 100;                     // band share at the cheapest grid rate
-  if (h >= 0.66) return { key: 'premium', ...CAT.premium };
-  if (h < 0.33 && v >= 0.66) return { key: 'volume', ...CAT.volume };
-  return { key: 'balanced', ...CAT.balanced };
+/* Site groups by comparison with where the crew is now (2026-12-18; they used to be thirds
+   of a tested rate range). Descriptive only. */
+const SITE_CAT = {
+  cur:    { label: 'Where it is now',            color: '#8b5cf6' },
+  higher: { label: 'Holds to a higher rate',     color: '#10b981' },
+  same:   { label: 'Same as now',                color: '#64748b' },
+  lower:  { label: 'Holds to a lower rate',      color: '#d97706' },
+  none:   { label: 'No US land to rank it on',   color: '#94a3b8' },
+};
+/* The sites of a run read for the band and share on screen. */
+function finderRows(r, subj, band = plannerBand, X = plannerThreshold) {
+  const k = band + '|' + X;
+  if (r._rowsKey === k) return r._rows;
+  const rows = r.results.map(x => {
+    const lim = limitRate(x.limits, band, X);
+    return { ...x, lim, limVal: lim.unbounded ? Infinity : lim.rate, share: shareAtRate(x.limits, band, r.currentRate), isCur: x.site.key === r.anchor.key };
+  });
+  const cur = rows.find(x => x.isCur) || null;
+  // The row for its own base is the Rate answer itself (same points, same field): use that
+  // figure, engine-confirmed, so the two views cannot differ by a cent.
+  const rr = cur && subj ? rateRun(subj) : null;
+  if (rr && rr.radius === r.radius) { const a = rateAnswer(rr, band, X); cur.lim = a.lim; cur.limVal = a.lim.unbounded ? Infinity : a.lim.rate; }
+  for (const x of rows) {
+    x.diff = cur && x.limVal != null && cur.limVal != null && isFinite(x.limVal) && isFinite(cur.limVal) ? Math.round((x.limVal - cur.limVal) * 100) / 100 : null;
+    x.cat = x.isCur ? 'cur' : x.limVal == null ? 'none'
+      : !cur || cur.limVal == null ? 'same'
+      : x.limVal > cur.limVal + 0.005 ? 'higher' : x.limVal < cur.limVal - 0.005 ? 'lower' : 'same';
+  }
+  r._rowsKey = k; r._rows = rows;
+  return rows;
 }
-
-function renderFinderResults(r) {
-  const bandLabel = PLANNER_BANDS.find(([k]) => k === r.band)[1];
-  const withCat = r.results.map(x => ({ x, cat: candidateCategory(x, r.grid) }));
-  const sorted = withCat.slice().sort((a, b) => {
-    if (finderSort === 'volume') return b.x.lowShare - a.x.lowShare;
-    if (finderSort === 'desert') return (b.x.desert ? b.x.desert.avg : -1) - (a.x.desert ? a.x.desert.avg : -1);
-    return (b.x.head.headroom ?? -1) - (a.x.head.headroom ?? -1);
+/* Several real bases often share a town and give answers a few cents apart, so the list has one
+   row per town: the town's best base for the band on screen (the nearest one on a tie). The map
+   still shows every base as its own ring. */
+function finderTowns(rows) {
+  const by = new Map();
+  for (const x of rows) {
+    if (x.isCur) continue;
+    const t = siteTown(x.site);
+    const g = by.get(t);
+    if (!g) { by.set(t, { ...x, town: t, sites: [x] }); continue; }
+    g.sites.push(x);
+    const v = (y) => (y.limVal == null ? -Infinity : y.limVal);
+    if (v(x) > v(g) || (v(x) === v(g) && x.site.dist < g.site.dist)) Object.assign(g, x, { town: t, sites: g.sites });
+  }
+  return [...by.values()];
+}
+const FINDER_FIRST = 8;
+let finderShowAll = false;
+function finderSummary(r, subj) {
+  const rows = finderRows(r, subj);
+  const cur = rows.find(x => x.isCur) || null;
+  const towns = finderTowns(rows);
+  const better = towns.filter(x => x.cat === 'higher');
+  const best = better.slice().sort((p, q) => q.limVal - p.limVal)[0] || null;
+  return { rows, cur, towns, bases: rows.length - (cur ? 1 : 0), others: towns.length, better: better.length, best };
+}
+function finderBodyHtml(subj) {
+  const spec = buildPlannerSpec();
+  if (!spec.ok) return detailHeadHtml('finder') + `<div class="section">${plannerBlockedHtml(spec)}</div>`;
+  const key = plRunKey('finder', subj, spec);
+  const r = plReady('finder', subj);
+  const totalSites = candidateSites(plannerRealCrews()).length;
+  const head = detailHeadHtml('finder', spec);
+  const settings = `<details class="pl-fold" data-fold="finder"${plFold.finder ? ' open' : ''}>
+      <summary><span>The <b>${Math.min(plannerMaxCandidates, totalSites)}</b> existing bases nearest to it, of ${totalSites}</span><span class="pl-change">change</span></summary>
+      <div class="ic-row ic-filters" style="margin-top:8px"><span class="ic-label">Bases</span>
+        <input id="pl-finder-max" class="input" type="number" step="5" min="5" max="${totalSites}" value="${plannerMaxCandidates}" style="width:62px" aria-label="Number of nearby bases to check">
+        <span class="hint">nearest first</span></div>
+      ${targetLineHtml({ fold: false })}
+    </details>`;
+  if (!r) return head + `<div class="section" id="pl-finder-results">${plPendingHtml('finder', key, 'Checking the nearest bases…', 'pl-run-finder')}${settings}</div>`;
+  return head + `<div class="section" id="pl-finder-results">${renderFinderResults(r, subj)}${settings}</div>`;
+}
+function renderFinderResults(r, subj) {
+  const bl = bandLabel(), blc = bl.toLowerCase();
+  const s = finderSummary(r, subj), cur = s.cur;
+  const val = (x) => (x.limVal == null ? -Infinity : x.limVal);
+  const sorted = [...(cur ? [{ ...cur, town: siteTown(cur.site), sites: [cur] }] : []), ...s.towns].sort((a, b) => {
+    if (a.isCur !== b.isCur) return a.isCur ? -1 : 1;
+    if (finderSort === 'share') return b.share - a.share || val(b) - val(a);
+    if (finderSort === 'going') return (b.desert ? b.desert.avg : -1) - (a.desert ? a.desert.avg : -1);
+    return val(b) - val(a) || b.share - a.share;
   });
   const sortBtn = (key, label, title) =>
     `<button class="btn btn-sm finder-sort${finderSort === key ? ' active' : ''}" data-fsort="${key}" title="${title}">${label}</button>`;
-  const rows = sorted.map(({ x, cat }) => {
-    const sel = finderSelectedKey === x.site.key;
-    return `<tr class="clickable${sel ? ' me' : ''}" data-fkey="${esc(x.site.key)}">
-      <td><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${cat.color};margin-right:5px" title="${cat.label}"></span>${esc(x.site.label)}<span class="hint" title="${x.site.crews.length} real crew${x.site.crews.length === 1 ? '' : 's'} based at this site"> ·${x.site.crews.length}⌂</span>
-        <span class="hint finder-ddl" title="${esc(x.site.ddl)}">${esc(x.site.ddl)}</span></td>
-      <td class="num">${Math.round(x.site.dist)}</td>
-      <td class="num">${x.head.headroom != null ? fmtRate(x.head.headroom) : '—'}</td>
-      <td class="num">${x.lowShare.toFixed(0)}%</td>
-      <td class="num"${x.desert ? ` title="${esc(x.desert.klass)}${x.desert.basis === 'point' ? ' · no overlay cell here; scored at the site itself' : ''}"` : ''}>${x.desert ? fmtRate(x.desert.avg) : '—'}</td>
-      <td>${x.head.nonMonotonic ? '<span title="Non-monotonic; qualifying rates ' + x.head.qualifyingRates.map(q => '$' + q).join(', ') + '">⚠</span>' : ''}</td>
+  const limTxt = (x) => (x.lim.unbounded ? 'any rate' : x.limVal == null ? '—' : fmtRate(x.limVal));
+  const who = esc(r.subjectLabel);
+  const answer = !cur || cur.limVal == null
+    ? `<p class="result-lead">${s.bases} bases in ${s.others} towns near ${who}, compared with each other.</p>`
+    : `<p class="result-lead">Where it is now, ${who} holds ${blc} up to <b>${limTxt(cur)}</b>. ${s.better
+        ? `<b>${s.better}</b> of the ${s.others} nearest base towns would hold it to a higher rate; the highest is <b>${esc(s.best.town)}</b>, ${limTxt(s.best)} (+${fmtRate(s.best.diff)}).${s.best.diff < 0.5 ? ' A small difference: where it is based changes little here.' : ''}`
+        : `None of the ${s.others} nearest base towns would hold it to a higher rate.`}</p>`;
+  const going = (dz) => !dz ? '<span class="hint">—</span>' : `<span class="fd-going" style="--g:${MapView.desertColor(dz.avg)}" title="${esc(dz.klass)}${dz.basis === 'point' ? ' · no overlay cell here; scored at the site itself' : ''}">${fmtRate(dz.avg)}</span>`;
+  const selIdx = sorted.findIndex(x => x.sites.some(y => y.site.key === finderSelectedKey));
+  const shown = finderShowAll || sorted.length <= FINDER_FIRST + 2 ? sorted : sorted.filter((x, i) => i <= FINDER_FIRST || i === selIdx);
+  const rows = shown.map((x) => {
+    const sel = x.sites.some(y => y.site.key === finderSelectedKey), cat = SITE_CAT[x.cat];
+    const tw = x.isCur && x.site.free ? 'the placed point' : x.town, zone = x.sites.length > 1 ? `${x.sites.length} bases` : '';
+    const vs = x.isCur || x.diff == null ? '' : Math.abs(x.diff) < 0.005 ? 'same' : `${x.diff > 0 ? '+' : '−'}${fmtRate(Math.abs(x.diff))}`;
+    return `<tr class="clickable${sel ? ' me' : ''}${x.isCur ? ' cur-base' : ''}" data-fkey="${esc(x.site.key)}" data-cat="${x.cat}" tabindex="0">
+      <td class="fd-site"><div class="fd-l1"><span class="fd-cat" style="color:${cat.color}" title="${cat.label}"></span><span class="fd-town" title="${esc(x.site.ddl)}${x.site.label ? ` · ${esc(x.site.label)}` : ''}${x.site.free ? '' : ` · ${x.site.crews.length} real crew${x.site.crews.length === 1 ? '' : 's'} based here`}">${x.isCur ? '<b>Now</b> · ' : ''}${esc(tw)}</span></div><div class="hint fd-l2">${x.isCur ? (x.site.free ? 'not an existing base' : 'its base') : `${Math.round(x.site.dist)} mi`}${zone ? ` · ${esc(zone)}` : ''}</div></td>
+      <td class="num fd-head"><b>${limTxt(x)}</b>${vs ? `<span class="fd-vs ${x.diff > 0.005 ? 'pos' : x.diff < -0.005 ? 'neg' : ''}">${vs}</span>` : ''}</td>
+      <td class="fd-share"><span class="fd-bar"><i style="width:${Math.max(0, Math.min(100, x.share)).toFixed(0)}%"></i></span><span class="num">${pct0(x.share)}</span></td>
+      <td class="num">${going(x.desert)}</td>
     </tr>`;
   }).join('');
-  const legend = ['premium', 'volume', 'balanced', 'none'].map(k =>
-    `<span style="margin-right:9px"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${CAT[k].color};margin-right:3px"></span>${CAT[k].label}</span>`).join('');
+  const legend = ['cur', 'higher', 'same', 'lower'].map(k =>
+    `<span class="fd-leg"><span class="fd-cat" style="color:${SITE_CAT[k].color}"></span>${SITE_CAT[k].label}</span>`).join('');
+  const defs = {
+    head: `The highest rate, to the cent, at which a crew based at the site would still rank ${blc} at ${plannerThreshold}% or more of the sample points within ${r.radius} mi of it. The small figure is the difference from where it is now.`,
+    share: `The share of the sample points around the site where it would rank ${blc} at its current rate, ${fmtRate(r.currentRate)}.`,
+    going: `The Local rates value for the area around the site: the average rate of the 15 cheapest crews still available there after the availability assumption, from the real market only (the test crew and the scenario are not in it). Colour as on the Local rates map: teal = cheap competition nearby, orange = only dearer crews nearby.`,
+  };
+  const pick = finderSelectedKey ? s.rows.find(x => x.site.key === finderSelectedKey) : null;
+  const action = pick && !pick.isCur
+    ? `<div class="pl-next"><span class="pl-next-l">${esc(siteTown(pick.site))}</span><button type="button" class="btn btn-sm" id="pl-site-hypo" title="Places the test crew at this base at ${fmtRate(r.currentRate)} and makes it the Planner's subject">Put a test crew here</button></div>`
+    : `<div class="hint" style="margin-top:6px">Click a row or a map ring to go to a base and put a test crew on it.</div>`;
   return `
-    <div class="hint" style="margin-top:9px">Dots ${legend}— <b>Premium</b>: still holds ${bandLabel} high up the grid (headroom in the top third).
-      <b>Volume</b>: only strong when cheap. <b>Balanced</b>: in between. Map dots share these colors; click a row or dot to link them.</div>
-    <div class="hint" style="margin-top:4px">Headroom = highest rate on grid $${r.grid.min}–$${r.grid.max}/$${r.grid.step} (${r.grid.rates.length} rates${r.grid.truncated ? ', truncated' : ''}) with ${bandLabel} share ≥ ${r.threshold}%.
-      Vol = ${bandLabel} share at $${r.grid.min}. Desert = the Rate Desert overlay’s value for the cell the site sits in (read-only). ${(r.elapsed / 1000).toFixed(1)}s.</div>
-    <div class="btn-row" style="margin-top:6px">
-      ${sortBtn('headroom', 'Premium', 'Sort by rate headroom')}
-      ${sortBtn('volume', 'Volume', 'Sort by low-rate band share')}
-      ${sortBtn('desert', 'Desert', 'Sort by Rate Desert avg')}
+    ${answer}
+    <div class="btn-row fd-sorts" style="margin-top:6px" role="group" aria-label="Sort the bases">
+      <span class="hint">Sort</span>
+      ${sortBtn('limit', 'Holds to', 'Highest limit first')}
+      ${sortBtn('share', `At ${fmtRate(r.currentRate)}`, 'Highest share at its current rate first')}
+      ${sortBtn('going', 'Going rate', 'The going rate around the site, dearest first')}
     </div>
-    <table class="dtable" style="margin-top:6px"><thead><tr>
-      <th>Site</th><th class="num">mi</th><th class="num">Headroom</th><th class="num">Vol</th><th class="num">Desert</th><th></th>
-    </tr></thead><tbody>${rows}</tbody></table>`;
+    <div class="table-scroll"><table class="dtable finder-table fd-table" style="margin-top:6px"><thead><tr>
+      <th>Base town</th><th class="num">Holds to</th><th>Now</th><th class="num">Going</th>
+    </tr></thead><tbody>${rows}</tbody></table></div>
+    ${shown.length < sorted.length || finderShowAll ? `<button type="button" class="btn btn-sm" id="pl-finder-more" style="margin-top:6px">${finderShowAll ? 'Show fewer' : `Show all ${sorted.length - (cur ? 1 : 0)} towns`}</button>` : ''}
+    <div class="fd-legend">${legend}${infoDot('Reading the list', `<b>Holds to</b>: ${defs.head}<br><br><b>Now</b>: ${defs.share}<br><br><b>Going</b>: ${defs.going}<br><br>One row per town: where several real bases share a town, the row is the best of them and the map shows each as its own ring. Colours compare each base with where the crew is now. Map rings share them; click a row or a ring to link the two.<br><br>Bases are the existing bases of real crews only. The app does not know whether a site is available, what it costs, or whether it meets the agreement's location rules (a brief quotes a 100-air-mile limit from the dispatch center, unverified here).`)}</div>
+    ${action}`;
 }
 
-/* ---- Finder ↔ map linkage (deliverable D): candidate markers colored by
-   category; clicking a marker or a row selects the site in both places. ---- */
 function drawFinderSites() {
   const fsubj = plannerSubject();
-  if (!plannerOpen || plannerTool !== 'finder' || !finderRun || !finderRun.results
-      || !fsubj || !runIsFor(finderRun, fsubj.crew)) { MapView.clearPlannerSites(); return; }
-  MapView.showPlannerSites(finderRun.results.map(x => {
-    const cat = candidateCategory(x, finderRun.grid);
+  const r = plannerOpen && plannerFocus !== 'company' && plannerTool === 'finder' && fsubj ? plReady('finder', fsubj) : null;
+  if (!r) { MapView.clearPlannerSites(); return; }
+  MapView.showPlannerSites(finderRows(r, fsubj).map(x => {
+    const cat = SITE_CAT[x.cat];
     return {
       lat: x.site.lat, lng: x.site.lng, color: cat.color, selected: finderSelectedKey === x.site.key,
-      label: `${esc(x.site.label)} — ${esc(x.site.ddl)} · ${cat.label}${x.head.headroom != null ? ` · ≤${fmtRate(x.head.headroom)}` : ' · not competitive'}`,
+      label: `${esc(x.site.label)} — ${esc(x.site.ddl)} · ${cat.label}${x.limVal != null && isFinite(x.limVal) ? ` · holds to ${fmtRate(x.limVal)}` : ''}`,
       onClick: () => selectFinderSite(x.site.key),
     };
   }));
@@ -2822,77 +3879,197 @@ function selectFinderSite(key) {
   if (x) MapView.panTo(x.site.lat, x.site.lng);
   renderPlannerPanel();
 }
+/* From a base in the list to a test crew standing on it, at the same rate. */
+function putTestCrewAtSite() {
+  const x = finderRun && finderRun.results.find(r => r.site.key === finderSelectedKey);
+  if (!x) return;
+  hypoDraftRate = Math.min(HYPO_RATE_MAX, Math.max(HYPO_RATE_MIN, finderRun.currentRate));
+  hypoPlaceOrigin = 'planner';
+  plannerTool = 'optimizer';
+  placeHypoCrew(x.site.lat, x.site.lng);
+  toast(`Test crew placed at ${siteTown(x.site)} at ${fmtRate(hypoDraftRate)}/hr.`, { key: 'site-hypo' });
+}
 
 /* ============ Redundancy — subject vs company, OR whole-company audit. ============ */
 function redundBodyHtml(subj) {
-  const scope = plannerScopeCrews();
-  const modeSeg = `
-    <div class="seg" id="pl-redund-mode" style="margin-top:2px">
-      <button class="seg-btn${redundMode === 'placement' ? ' active' : ''}" data-rmode="placement" title="Placement vs company: how much of this crew's ground the company's other crews already hold">This crew vs its company</button>
-      <button class="seg-btn${redundMode === 'audit' ? ' active' : ''}" data-rmode="audit" title="Company audit: the same question for every crew in the Coverage selection — no crew needs to be picked">Every crew in the company</button>
-    </div>`;
-
-  if (redundMode === 'audit') {
-    let run;
-    if (scope.length < 2) run = `<div class="hint">Company audit needs a company scope of at least 2 crews.
-      <a href="#" id="pl-open-cov">Open Coverage…</a> to select some.</div>`;
-    else {
-      run = `<div class="hint">Audit the ${scope.length} selected company crews: each crew's footprint vs the rest, so you can see
-        which existing crews overlap. Field = the company selection exempt (add-style) at ${esc(plStampText())}.</div>${plannerDuoNote()}
-        <button id="pl-run-audit" class="btn btn-primary full" style="margin-top:8px">Run company audit</button>`;
-    }
-    // The audit belongs to one year + one company selection; drop it when either changed.
-    const scopeSig = scope.map(c => c.id).sort().join(',');
-    const results = auditRun && auditRun.ctx && auditRun.ctx.year === STATE.year && auditRun.scopeSig === scopeSig
-      ? runCtxBanner(auditRun) + renderAuditResults(auditRun) : '';
-    return `<div class="section">${modeSeg}</div><div class="section">${run}<div id="pl-audit-results">${results}</div></div>`;
-  }
-
-  // placement mode
-  if (!subj) return `<div class="section">${modeSeg}</div><div class="section"><div class="hint">Choose a subject above, or switch to Company audit.</div></div>`;
-  if (hypoScenario === 'probe') return `<div class="section">${modeSeg}</div>` + scenarioSectionHtml() + `<div class="section">
-    <div class="hint">Redundancy is a company-portfolio question — there is no existing company footprint in <b>probe</b> mode.
-    Switch the scenario to <b>Add</b> or <b>Replace</b> to compare against a company.</div></div>`;
-  const spec = buildPlannerSpec();
-  let run;
-  if (!spec.ok) run = plannerBlockedHtml(spec);
-  else {
-    const mates = spec.mates.filter(c => c.id !== subj.crew.id);
-    const nCells = Math.round(Math.PI * (MOAT_CONFIG.coverageRadius / 69 / MOAT_CONFIG.cellDegrees) ** 2);
-    run = `${plannerContextHtml(spec, ` · footprints at ${MOAT_CONFIG.coverageRadius} mi (coverage lattice)`)}
-      <div class="hint" style="margin-top:5px">Compare <b>${esc(subj.crew.id)}</b> against ${mates.length} company crew${mates.length === 1 ? '' : 's'}
-        (excluding the subject itself) · ${1 + mates.length} footprints × ~${nCells.toLocaleString()} land cells × ${spec.field.length} crews — exact engine, chunked.</div>
-      <button id="pl-run-redund" class="btn btn-primary full" style="margin-top:8px" ${mates.length ? '' : 'disabled'}>Run redundancy check</button>
-      ${mates.length ? '' : '<div class="hint" style="margin-top:5px">No company crews to compare against (scope has only the subject).</div>'}`;
-  }
-  const results = runIsFor(redundRun, subj.crew) ? runCtxBanner(redundRun) + renderRedundResults(redundRun) : '';
-  return `<div class="section">${modeSeg}</div>` + scenarioSectionHtml() + `<div class="section">${run}<div id="pl-redund-results">${results}</div></div>`;
+  const scn = redundScenario(subj);
+  if (scn === 'probe') return detailHeadHtml('redund') + `<div class="section">
+    <div class="hint">This compares a crew with its company's other crews, and a test crew set up as a <b>new company</b> has none. Choose <b>Joins a company</b> above to compare it with one.</div></div>`;
+  const spec = buildPlannerSpec(scn);
+  if (!spec.ok) return detailHeadHtml('redund') + `<div class="section">${plannerBlockedHtml(spec)}</div>`;
+  const mates = spec.mates.filter(c => c.id !== subj.crew.id);
+  const nCells = Math.round(Math.PI * (MOAT_CONFIG.coverageRadius / 69 / MOAT_CONFIG.cellDegrees) ** 2);
+  const co = mates.length ? plainCompany(mates[0].company) : 'its company';
+  const head = detailHeadHtml('redund', spec, ` · ${1 + mates.length} footprints × ~${nCells.toLocaleString()} cells at ${MOAT_CONFIG.coverageRadius} mi`);
+  if (!mates.length) return head + `<div class="section"><div class="hint">No sister crews to compare with: ${esc(co)} has only this crew.</div></div>`;
+  const r = plReady('redund', subj);
+  if (!r) return head + `<div class="section" id="pl-redund-results">${plPendingHtml('redund', plRunKey('redund', subj, spec), `Comparing with ${mates.length} ${esc(co)} crew${mates.length === 1 ? '' : 's'}…`, 'pl-run-redund')}</div>`;
+  return head + `<div class="section" id="pl-redund-results">${renderRedundResults(r)}
+      <div class="pl-next"><span class="pl-next-l">Next</span>
+        <button type="button" class="btn btn-sm" id="pl-to-audit">Every ${esc(co)} crew</button>
+      </div></div>`;
 }
 
-function runRedundancy() {
+/* ---- Company subject: two questions, each with its answer ---- */
+function coAnswerHtml(key) {
+  const sc = companyFocusScope();
+  const k = coRunKey(key);
+  if (!k) return plWait('No company.');
+  if (key === 'corates') {
+    const r = coReady('corates');
+    if (!r) return plAnswerPending('corates', k, `Working out ${sc.crews.length} crews…`);
+    const s = coRatesSummary(r);
+    return `<b>${s.under}</b> of ${s.n} hold ${bandLabel().toLowerCase()} at their rate · <b>${s.over}</b> are priced above the rate that would`;
+  }
+  if (sc.crews.length < 2) return 'Fewer than 2 crews: nothing to compare.';
+  const r = coReady('audit');
+  if (!r) return plAnswerPending('audit', k, `Comparing ${sc.crews.length} footprints…`);
+  const withCells = r.rows.filter(x => x.fold.pctNew != null);
+  const mostlyShared = withCells.filter(x => x.fold.hypoCompetitiveCells >= 10 && x.fold.pctNew < 25).length;
+  const mostlyNew = withCells.filter(x => x.fold.hypoCompetitiveCells >= 10 && x.fold.pctNew >= 60).length;
+  return `<b>${mostlyNew}</b> reach mostly ground no sister crew reaches · <b>${mostlyShared}</b> mostly share theirs`;
+}
+function companyBodyHtml() {
+  const sc = companyFocusScope();
+  if (!sc.name) return `<div class="section"><div class="hint">Set a home company, open a crew, or pick a company in Coverage.</div></div>`;
+  const list = `<div class="pl-qlist" id="pl-tools" role="group" aria-label="What do you want to know?">
+      ${CO_QUESTIONS.map(q => `<button type="button" class="pl-q${q.key === plannerCoTool ? ' active' : ''}" data-coq="${q.key}" aria-pressed="${q.key === plannerCoTool}">
+        <span class="pl-q-t">${q.label}</span><span class="pl-q-a" data-qa="${q.key}">${coAnswerHtml(q.key)}</span></button>`).join('')}
+    </div>`;
+  return list + (plannerCoTool === 'audit' ? companyAuditHtml(sc) : companyRatesHtml(sc));
+}
+
+/* Company rate table (2026-12-18): the Rate answer for every crew of the company at once.
+   Each crew is ranked in the market as it is, at its own base, exactly as its own Rate
+   question does, so a row here and that crew's own answer are the same figures. */
+function runCompanyRates({ bg = false } = {}) {
+  const sc = companyFocusScope();
+  if (!sc.crews.length) return;
+  cancelPlannerJob();
+  const spec = composeScenarioField({ scenario: 'probe', realCrews: plannerMarketCrews(), plKey: STATE.plKey });
+  const snapshot = { key: coRunKey('corates'), tool: 'corates', company: sc.name, scope: sc.crews, spec, radius: plannerRadius, ctx: runCtx(spec, 'audit'), rows: [], t0: performance.now() };
+  plannerJobTool = 'corates'; plannerJobBg = bg;
+  if (!bg) showProgress('Company rates…');
+  plannerJob = runChunked(sc.crews, (crew) => {
+    snapshot.rows.push({ crew, limits: rankLimitsAt(crew, crew.lat, crew.lng, spec, snapshot.radius) });
+  }, {
+    chunk: 3,
+    onProgress: (d, t) => { if (!bg) setProgress(`Company rates… ${d}/${t} crews`); },
+    onDone: () => {
+      plannerJob = null; plannerJobTool = null; if (!bg) hideProgress();
+      snapshot.elapsed = performance.now() - snapshot.t0;
+      coRatesRun = snapshot;
+      plannerRunDone('corates');
+    },
+  });
+}
+function coRatesRows(r, band = plannerBand, X = plannerThreshold) {
+  const k = band + '|' + X;
+  if (r._rowsKey === k) return r._rows;
+  r._rows = r.rows.map(x => {
+    const lim = limitRate(x.limits, band, X);
+    const limVal = lim.unbounded ? Infinity : lim.rate;
+    return { crew: x.crew, lim, limVal, share: shareAtRate(x.limits, band, x.crew.rate),
+      room: limVal == null ? null : isFinite(limVal) ? Math.round((limVal - x.crew.rate) * 100) / 100 : Infinity };
+  });
+  r._rowsKey = k;
+  return r._rows;
+}
+function coRatesSummary(r) {
+  const rows = coRatesRows(r).filter(x => x.room != null);
+  return { n: rows.length, under: rows.filter(x => x.room >= 0).length, over: rows.filter(x => x.room < 0).length, rows };
+}
+function companyRatesHtml(sc) {
+  const co = esc(plainCompany(sc.name)), bl = bandLabel(), blc = bl.toLowerCase();
+  const head = `<div class="pl-dhead"><span class="pl-dhead-t">Rates</span>${infoDot('Company rates', `For each ${co} crew: its rate, the share of the places within ${plannerRadius} mi of its base where it ranks ${blc} at that rate, and the highest rate at which it would still rank ${blc} at ${plannerThreshold}% of them or more. “Room” is that limit minus its rate: above zero it holds the band with room to spare, below zero it is priced above the rate that would hold it. Each crew is ranked in the market as it is, its own company's crews included, at ${esc(plStampText())}. How the ranking responds to a rate, not a price recommendation.`)}</div>`;
+  const r = coReady('corates');
+  const bandSeg = `<div class="pl-target-row"><div class="seg seg-sm" id="pl-band" role="group" aria-label="Rank band">${PLANNER_BANDS.map(([k, l]) => `<button class="seg-btn${plannerBand === k ? ' active' : ''}" data-band="${k}" aria-pressed="${plannerBand === k}">${l}</button>`).join('')}</div></div>${targetLineHtml()}`;
+  if (!r) return head + `<div class="section" id="pl-corates-results">${plPendingHtml('corates', coRunKey('corates'), `Working out ${sc.crews.length} ${co} crews…`, 'pl-run-corates')}</div>`;
+  const s = coRatesSummary(r);
+  const sorted = coRatesRows(r).slice().sort((a, b) => {
+    if (coRatesSort === 'rate') return a.crew.rate - b.crew.rate || a.crew.id.localeCompare(b.crew.id);
+    if (coRatesSort === 'limit') return (b.limVal ?? -Infinity) - (a.limVal ?? -Infinity) || a.crew.id.localeCompare(b.crew.id);
+    return (b.room ?? -Infinity) - (a.room ?? -Infinity) || a.crew.id.localeCompare(b.crew.id);
+  });
+  const maxAbs = Math.max(1, ...sorted.map(x => (x.room != null && isFinite(x.room) ? Math.abs(x.room) : 0)));
+  const sortBtn = (key, label) => `<button class="btn btn-sm${coRatesSort === key ? ' active' : ''}" data-crsort="${key}">${label}</button>`;
+  const rows = sorted.map(x => {
+    const c = x.crew, fin = x.room != null && isFinite(x.room);
+    const w = fin ? Math.max(2, Math.abs(x.room) / maxAbs * 50) : 0;
+    const bar = x.room == null ? '' : `<span class="co-room" aria-hidden="true"><i class="${x.room >= 0 ? 'pos' : 'neg'}" style="width:${fin ? w.toFixed(1) : 50}%;${x.room >= 0 ? 'left:50%' : `right:50%`}"></i></span>`;
+    return `<tr class="clickable co-rate-row" data-corate="${esc(c.id)}" tabindex="0" title="${esc(c.id)}: ${blc} at ${pct0(x.share)} of the places around its base at ${fmtRate(c.rate)}. Click to open its own answers.">
+      <td class="audit-crew"><span class="tdot" style="background:var(--${c.color})"></span>${esc(c.id)}<div class="hint fd-l2">${esc(c.hucc_name || '')}</div></td>
+      <td class="num">${fmtRate(c.rate)}</td>
+      <td class="num"><b>${x.lim.unbounded ? 'any rate' : x.limVal == null ? '—' : fmtRate(x.limVal)}</b></td>
+      <td class="num co-room-td">${x.room == null ? '—' : `<span class="fd-vs ${x.room >= 0 ? 'pos' : 'neg'}">${x.room >= 0 ? '+' : '−'}${fin ? fmtRate(Math.abs(x.room)) : ''}</span>${bar}`}</td>
+    </tr>`;
+  }).join('');
+  return head + `<div class="section" id="pl-corates-results">
+      ${bandSeg}
+      <p class="result-lead" id="pl-corates-lead"><b>${s.under}</b> of ${s.n} ${co} crews hold ${blc} at their current rate. <b>${s.over}</b> are priced above the rate that would.</p>
+      <div class="btn-row fd-sorts" style="margin-top:6px" role="group" aria-label="Sort the crews"><span class="hint">Sort</span>${sortBtn('room', 'Room')}${sortBtn('rate', 'Rate')}${sortBtn('limit', 'Holds to')}</div>
+      <div class="table-scroll"><table class="dtable co-rates" id="pl-corates" style="margin-top:6px"><thead><tr>
+        <th>Crew</th><th class="num">Rate</th><th class="num">Holds to</th><th class="num">Room</th>
+      </tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="hint" style="margin-top:6px">Click a crew to open its own answers.</div>
+    </div>`;
+}
+
+function companyAuditHtml(sc = companyFocusScope()) {
+  const co = esc(plainCompany(sc.name));
+  const head = `<div class="pl-dhead"><span class="pl-dhead-t">Shared ground</span>${infoDot('Company audit', `Each ${co} crew's top-${MOAT_CONFIG.bandOuter} cells are compared with those of the other ${Math.max(0, sc.crews.length - 1)}, judged as if that crew were not there. Ranked with the company's own crews kept available (the availability assumption sets aside other companies' crews only), on the coverage lattice (~${Math.round(MOAT_CONFIG.cellDegrees * 69)} mi cells, ${MOAT_CONFIG.coverageRadius} mi reach), at ${esc(plStampText())}. ${sc.fromCoverage ? `Only the ${sc.crews.length} of ${sc.all} crews ticked in Coverage are compared: tick all there to widen it. ` : ''}Overlap is not waste: a cell two company crews both reach is backup when one is committed. The app has no demand, cost or capacity data to say which matters more, so the audit describes the split and nothing else.`)}</div>`;
+  if (sc.crews.length < 2) return head + `<div class="section"><div class="hint">${co} has fewer than 2 crews in ${YEARS[STATE.year].label}: nothing to compare.</div></div>`;
+  const r = coReady('audit');
+  if (!r) return head + `<div class="section" id="pl-audit-results">${plPendingHtml('audit', coRunKey('audit'), `Comparing ${sc.crews.length} ${co} footprints…`, 'pl-run-audit')}</div>`;
+  return head + `<div class="section" id="pl-audit-results">${renderAuditResults(r)}</div>`;
+}
+function auditShowing() {
+  if (!plannerOpen || plannerFocus !== 'company' || plannerCoTool !== 'audit' || $('planner-panel').hidden) return false;
+  return !!coReady('audit');
+}
+/* The audit's cells are on the map exactly while its results are on screen. */
+function syncAuditMap() {
+  if (auditShowing()) {
+    if (auditDrawnFor !== auditRun) { MapView.showAuditCells(auditRun.cells || []); auditDrawnFor = auditRun; auditPinned = null; }
+    if (auditPinned) { const row = auditRun.rows.find(x => x.crew.id === auditPinned); if (row) MapView.highlightAuditCrew(row.fold.newCells || [], row.fold.sharedCells || []); }
+  } else if (auditDrawnFor) { MapView.clearAuditCells(); auditDrawnFor = null; auditPinned = null; }
+}
+
+/* A real crew always belongs to a company, so "does it add new ground?" compares it with
+   its company even when the Planner's scenario is "new company" (2026-11-30: that used to be
+   a dead end — every real crew got "switch the scenario"). A test crew keeps the scenario. */
+function redundScenario(subj) {
+  if (subj && !subj.crew.hypo) return realScenario === 'replace' ? 'replace' : 'add';
+  return hypoScenario;
+}
+
+function runRedundancy({ bg = false } = {}) {
   const subj = plannerSubject();
-  if (!subj || hypoScenario === 'probe') return;
-  const spec = buildPlannerSpec();
-  if (!spec.ok) { renderPlannerPanel(); return; }
+  if (!subj || redundScenario(subj) === 'probe') return;
+  const spec = buildPlannerSpec(redundScenario(subj));
+  if (!spec.ok) return;
   const mates = spec.mates.filter(c => c.id !== subj.crew.id);
   if (!mates.length) return;
   cancelPlannerJob();
   const h = subj.crew;
   const work = [h, ...mates];
   const cellsByCrew = new Map();
-  const snapshot = { subjectId: h.id, subjectLabel: h.id, subjectKey: subjectKey(h), ctx: runCtx(spec), spec, mates, at: { lat: h.lat, lng: h.lng, ddl: h.ddl }, t0: performance.now() };
-  showProgress('Redundancy…');
+  const snapshot = { key: plRunKey('redund', subj, spec), tool: 'redund', subjectId: h.id, rate: h.rate, subjectLabel: h.hypo ? 'the test crew' : h.id, subjectKey: subjectKey(h), ctx: runCtx(spec, 'overlap'), spec, mates, scopeSource: plannerScopeSource(), at: { lat: h.lat, lng: h.lng, ddl: h.ddl }, t0: performance.now() };
+  plannerJobTool = 'redund'; plannerJobBg = bg;
+  if (!bg) showProgress('Comparing footprints…');
   plannerJob = runChunked(work, (crew) => {
     cellsByCrew.set(crew.id, crewCompetitiveCells(crew, spec.field));
   }, {
     chunk: 1,
-    onProgress: (d, t) => setProgress(`Redundancy… ${d}/${t} footprints`),
+    onProgress: (d, t) => { if (!bg) setProgress(`Comparing footprints… ${d}/${t}`); },
     onDone: () => {
-      plannerJob = null; hideProgress();
-      snapshot.fold = redundancyFold(cellsByCrew.get(h.id), mates.map(c => cellsByCrew.get(c.id)));
+      plannerJob = null; plannerJobTool = null; if (!bg) hideProgress();
+      // Judge the sister crews' ground WITHOUT the subject (it pushed them down where cheaper).
+      const inField = spec.field.some(c => c.id === h.id);
+      snapshot.fold = redundancyFold(cellsByCrew.get(h.id), mates.map(c => cellsByCrew.get(c.id)), { without: inField ? h : null });
       snapshot.elapsed = performance.now() - snapshot.t0;
       redundRun = snapshot;
-      renderPlannerPanel();
+      plannerRunDone('redund');
     },
   });
 }
@@ -2900,31 +4077,41 @@ function runRedundancy() {
 /* Company audit (deliverable B/3, company-as-subject): every selected company
    crew's footprint vs the rest, reusing the exact same coverage cell math +
    redundancyFold. Footprints computed once, then folded N ways. */
-function runCompanyAudit() {
-  const scope = plannerScopeCrews();
+function runCompanyAudit({ bg = false } = {}) {
+  const scope = companyFocusScope().crews;
   if (scope.length < 2) return;
   cancelPlannerJob();
   const spec = composeScenarioField({
-    scenario: 'add', realCrews: plannerRealCrews(), scopeCrews: scope, replaceIds: new Set(), plKey: STATE.plKey,
+    scenario: 'add', realCrews: plannerMarketCrews(), scopeCrews: scope, replaceIds: new Set(), plKey: STATE.plKey,
   });
   const cellsByCrew = new Map();
-  const snapshot = { spec, scope, scopeSig: scope.map(c => c.id).sort().join(','), ctx: runCtx(spec, 'audit'), plKey: STATE.plKey, t0: performance.now() };
-  showProgress('Company audit…');
+  const snapshot = { key: coRunKey('audit'), tool: 'audit', spec, scope, scopeSig: scope.map(c => c.id).sort().join(','), ctx: runCtx(spec, 'audit'), plKey: STATE.plKey, t0: performance.now() };
+  plannerJobTool = 'audit'; plannerJobBg = bg;
+  if (!bg) showProgress('Company audit…');
   plannerJob = runChunked(scope, (crew) => {
     cellsByCrew.set(crew.id, crewCompetitiveCells(crew, spec.field));
   }, {
     chunk: 1,
-    onProgress: (d, t) => setProgress(`Company audit… ${d}/${t} footprints`),
+    onProgress: (d, t) => { if (!bg) setProgress(`Company audit… ${d}/${t} footprints`); },
     onDone: () => {
-      plannerJob = null; hideProgress();
+      plannerJob = null; plannerJobTool = null; if (!bg) hideProgress();
+      // Map layer: in each cell, how many of the company's crews rank top-20 (all present).
+      const tally = new Map();
+      for (const crew of scope) for (const c of cellsByCrew.get(crew.id)) {
+        if (c.rank > MOAT_CONFIG.bandOuter) continue;
+        const t = tally.get(c.key);
+        if (t) t.n++; else tally.set(c.key, { lat: c.lat, lng: c.lng, n: 1 });
+      }
+      snapshot.cells = [...tally.values()];
+      snapshot.company = scope[0].company;
       snapshot.rows = scope.map(crew => ({
         crew,
-        fold: redundancyFold(cellsByCrew.get(crew.id), scope.filter(o => o.id !== crew.id).map(o => cellsByCrew.get(o.id))),
+        fold: redundancyFold(cellsByCrew.get(crew.id), scope.filter(o => o.id !== crew.id).map(o => cellsByCrew.get(o.id)), { without: crew, collect: true }),
       })).sort((a, b) => (a.fold.pctNew == null) - (b.fold.pctNew == null)   // crews with no footprint go last: nothing to overlap
         || (a.fold.pctNew ?? 0) - (b.fold.pctNew ?? 0));                    // then most redundant (least unique) first
       snapshot.elapsed = performance.now() - snapshot.t0;
       auditRun = snapshot;
-      renderPlannerPanel();
+      plannerRunDone('audit');
     },
   });
 }
@@ -2940,45 +4127,66 @@ function reachBar(newReach, overlap) {
 
 function renderRedundResults(r) {
   const f = r.fold;
-  const label = f.pctNew == null ? `no competitive footprint — ${esc(r.subjectLabel)} is not top-${f.band} anywhere on the lattice at this setting, so overlap cannot be measured`
-    : f.pctNew >= 60 ? 'mostly new reach'
-    : f.pctNew >= 25 ? 'mixed — some reinforcement, some overlap'
-    : 'high overlap / cannibalization risk';
+  // Overlap is not waste: a cell two company crews both reach is backup depth when one is
+  // committed. The app has no demand, cost or capacity data to say which matters more, so the
+  // label describes the split and nothing else (2026-11-30: was "cannibalization risk").
+  const few = f.pctNew != null && f.hypoCompetitiveCells < 10;   // small base: counts, not a verdict
+  const label = f.pctNew == null ? `no competitive ground — ${esc(r.subjectLabel)} is not top-${f.band} in any map cell at this setting, so overlap cannot be measured`
+    : few ? `only ${f.hypoCompetitiveCells} top-${f.band} cell${f.hypoCompetitiveCells === 1 ? '' : 's'}: ${f.newReach} new, ${f.overlap} shared (too few to call a pattern)`
+    : f.pctNew >= 60 ? 'mostly ground the company does not otherwise reach'
+    : f.pctNew >= 25 ? 'part new ground, part shared with sister crews'
+    : 'mostly ground sister crews already reach';
+  const co = r.mates.length ? plainCompany(r.mates[0].company) : 'the company';
+  const lead = f.pctNew == null ? '' : r.subjectLabel === 'HYPO' || /^HYPO/.test(r.subjectId || '')
+    ? `<p class="result-lead">Added to ${esc(co)}, the test crew would rank top-${f.band} in <b>${f.newReach}</b> cell${f.newReach === 1 ? '' : 's'} no ${esc(co)} crew reaches now (of its ${f.hypoCompetitiveCells}).</p>`
+    : `<p class="result-lead">If <b>${esc(r.subjectLabel)}</b> were removed, <b>${f.newReach}</b> of its ${f.hypoCompetitiveCells} top-${f.band} cell${f.hypoCompetitiveCells === 1 ? '' : 's'} would have no other ${esc(co)} crew in the top ${f.band}${f.overlap ? `; the other ${f.overlap} would still be held by a sister crew` : ''}.</p>`;
+  if (f.pctNew == null) return `<div class="empty-state" id="pl-redund-none">${esc(r.subjectLabel.charAt(0).toUpperCase() + r.subjectLabel.slice(1))} is not in the top ${f.band} in any map cell at ${fmtRate(r.rate)}, so it has no ground to compare with ${esc(co)}'s ${f.companyCompetitiveCells.toLocaleString()} cells. The Rate question shows the rate at which it would be.</div>`;
   return `
+    ${lead}
     ${reachBar(f.newReach, f.overlap)}
     <div class="hint" style="margin-top:3px;display:flex;justify-content:space-between">
       <span><span style="color:#10b981">■</span> New reach ${f.newReach}</span>
       <span>Overlap ${f.overlap} <span style="color:#f59e0b">■</span></span></div>
     <div class="result-grid" style="margin-top:9px">
-      <div class="result-cell"><div class="rc-val">${f.hypoCompetitiveCells}</div><div class="rc-label">${esc(r.subjectLabel)} top-${f.band} cells</div></div>
-      <div class="result-cell"><div class="rc-val">${f.pctNew == null ? '—' : f.pctNew.toFixed(0) + '%'}</div><div class="rc-label">% new reach</div></div>
+      <div class="result-cell"><div class="rc-val">${f.hypoCompetitiveCells}</div><div class="rc-label">Its top-${f.band} cells</div></div>
+      <div class="result-cell"><div class="rc-val">${f.pctNew == null ? '—' : few ? `${f.newReach} of ${f.hypoCompetitiveCells}` : f.pctNew.toFixed(0) + '%'}</div><div class="rc-label">${few ? 'New-ground cells' : '% new reach'}</div></div>
       <div class="result-cell"><div class="rc-val">${f.improves}</div><div class="rc-label">Improves best rank</div></div>
       <div class="result-cell"><div class="rc-val">${f.companyCompetitiveCells}</div><div class="rc-label">Company cells (rest)</div></div>
     </div>
-    <div class="hint" style="margin-top:6px"><b>${label}</b> — cutoffs: ≥60% new = mostly new reach; 25–60% = mixed; &lt;25% = high overlap.
-      Cells are the coverage lattice (~${Math.round(MOAT_CONFIG.cellDegrees * 69)} mi), “competitive” = rank ≤ ${f.band}.
-      Compared against the ${r.spec.scenario === 'replace' ? 'replacement-aware' : 'existing'} company selection
-      (${r.mates.length} crew${r.mates.length === 1 ? '' : 's'}, excluding the subject${r.spec.removed.length ? `; replaced: ${r.spec.removed.map(c => esc(c.id)).join(', ')}` : ''}),
-      ranked over the same scenario field at ${esc(plStampText(r.spec.plKey, r.ctx ? r.ctx.plSlider : 0, r.ctx ? r.ctx.thin || null : null))}. ${(r.elapsed / 1000).toFixed(1)}s.</div>`;
+    <div class="hint pl-runline"><b>${label}</b> ${infoDot('Reading this', `Bands: 60% or more new ground / 25–60% / under 25%. Shared ground is not the same as wasted ground: it is also backup when a crew is committed, and the app has no demand or cost data to weigh the two.<br><br>Sister crews are judged as if ${esc(r.subjectLabel)} were not there. Cells are the coverage lattice (~${Math.round(MOAT_CONFIG.cellDegrees * 69)} mi); “competitive” = rank ≤ ${f.band}. Compared against ${r.scopeSource ? esc(r.scopeSource) : 'the company selection'}${r.spec.scenario === 'replace' ? ' (after replacement)' : ''} (${r.mates.length} crew${r.mates.length === 1 ? '' : 's'}, excluding the subject${r.spec.removed.length ? `; replaced: ${r.spec.removed.map(c => esc(c.id)).join(', ')}` : ''}), ranked over the same scenario field at ${esc(plStampText(r.spec.plKey, r.ctx ? r.ctx.plSlider : 0, r.ctx ? r.ctx.thin || null : null))}.`)}</div>`;
 }
 
 function renderAuditResults(r) {
-  const rows = r.rows.map(({ crew, fold }) => `
-    <tr class="clickable" data-flat="${crew.lat}" data-flng="${crew.lng}">
-      <td><span class="tdot" style="background:var(--${crew.color})"></span>${esc(crew.id)}</td>
+  const band = MOAT_CONFIG.bandOuter;
+  const withCells = r.rows.filter(x => x.fold.pctNew != null);
+  const mostlyNew = withCells.filter(x => x.fold.hypoCompetitiveCells >= 10 && x.fold.pctNew >= 60).length;
+  const mostlyShared = withCells.filter(x => x.fold.hypoCompetitiveCells >= 10 && x.fold.pctNew < 25).length;
+  const few = withCells.filter(x => x.fold.hypoCompetitiveCells < 10).length;
+  const none = r.rows.length - withCells.length;
+  const one = (r.cells || []).filter(c => c.n === 1).length, shared = (r.cells || []).filter(c => c.n >= 2).length;
+  const rows = r.rows.map(({ crew, fold }) => {
+    const small = fold.pctNew != null && fold.hypoCompetitiveCells < 10;
+    return `
+    <tr class="clickable audit-row${auditPinned === crew.id ? ' me' : ''}" tabindex="0" data-audit="${esc(crew.id)}" data-flat="${crew.lat}" data-flng="${crew.lng}" title="Hover or focus: outline its cells on the map · click: keep them outlined and go to its base">
+      <td class="audit-crew"><span class="tdot" style="background:var(--${crew.color})"></span>${esc(crew.id)}</td>
       <td class="num">${fmtRate(crew.rate)}</td>
       <td class="num">${fold.hypoCompetitiveCells}</td>
       <td class="num">${fold.newReach}</td>
-      <td class="num">${fold.pctNew == null ? '—' : fold.pctNew.toFixed(0) + '%'}</td>
-      <td style="min-width:70px">${fold.pctNew == null ? '<span class="hint">no top-20 cells</span>' : reachBar(fold.newReach, fold.overlap)}</td>
-    </tr>`).join('');
+      <td class="num">${fold.overlap}</td>
+      <td class="num audit-pct"${small ? ' title="Fewer than 10 cells: too few for a percentage to mean much"' : ''}>${fold.pctNew == null ? '<span class="hint">none</span>' : `${small ? '<span class="hint">few</span>' : fold.pctNew.toFixed(0) + '%'}${reachBar(fold.newReach, fold.overlap)}`}</td>
+    </tr>`;
+  }).join('');
   return `
-    <div class="hint" style="margin-top:9px">Each row = one company crew's footprint vs the other ${r.scope.length - 1}.
-      Lowest <b>% unique</b> first = the most redundant crews within this selection; crews with no top-${MOAT_CONFIG.bandOuter} cells at all are listed last (nothing to overlap). “Competitive” = rank ≤ ${MOAT_CONFIG.bandOuter},
-      ranked over the company-exempt field at ${esc(plStampText(r.plKey, r.ctx ? r.ctx.plSlider : 0, r.ctx ? r.ctx.thin || null : null))}. ${(r.elapsed / 1000).toFixed(1)}s.</div>
-    <table class="dtable" style="margin-top:6px"><thead><tr>
-      <th>Crew</th><th class="num">Rate</th><th class="num">Cells</th><th class="num">Unique</th><th class="num">% uniq</th><th>reach</th>
-    </tr></thead><tbody>${rows}</tbody></table>`;
+    <p class="result-lead">${r.rows.length} ${esc(plainCompany(r.company || ''))} crews: <b>${mostlyNew}</b> reach mostly ground no sister crew reaches (≥ 60% unique), <b>${mostlyShared}</b> mostly share their ground (&lt; 25% unique)${few ? `, ${few} have under 10 top-${band} cells` : ''}${none ? `, ${none} rank top-${band} nowhere` : ''}.</p>
+    <div class="audit-legend" aria-label="Map legend">
+      <span><i style="background:${MapView.AUDIT_COLORS.unique}"></i>one crew only · ${one}</span>
+      <span><i style="background:${MapView.AUDIT_COLORS.shared}"></i>shared by 2+ crews · ${shared}</span>
+      <span><i class="ol-u"></i>row's unique</span><span><i class="ol-s"></i>row's shared</span>
+      ${infoDot('Reading the audit', `The map shows every cell where at least one crew ranks top-${band} with all of the company present: green where only one crew does, amber where two or more do (deeper with more). Those counts are with every crew present; a row's Unique and Shared are counted as if that crew were absent, so the rows need not add up to the map's counts. Hover or focus a row to outline that crew's own cells: solid = cells no sister crew would hold without it (<b>Unique</b>), dashed = cells a sister crew also holds (<b>Shared</b>). Lowest % unique first; crews with no top-${band} cells last. Ranked over the company-exempt field at ${esc(plStampText(r.plKey, r.ctx ? r.ctx.plSlider : 0, r.ctx ? r.ctx.thin || null : null))}. ${(r.elapsed / 1000).toFixed(1)}s.`)}
+    </div>
+    <div class="table-scroll"><table class="dtable audit-table" style="margin-top:6px"><thead><tr>
+      <th>Crew</th><th class="num">Rate</th><th class="num" title="Top-${band} cells">Cells</th><th class="num">Unique</th><th class="num">Shared</th><th class="num">% unique</th>
+    </tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 /* ---- Central wiring for the whole workspace (re-run after each render). ---- */
@@ -3016,62 +4224,93 @@ function cushionSiblingIds(subj, spec) {
     : new Set(spec.mates.map(c => c.id).filter(id => id !== subj.crew.id));
 }
 
-function cushionBodyHtml(subj) {
-  if (!subj) return '<div class="section"><div class="hint">Choose a subject above.</div></div>';
+/* Who holds the ground around its base (2026-12-18). The cost gap below only has something
+   to show where the crew is itself top-20, which at PL none is one crew in three; this
+   answers the question for every crew: which companies have a crew in the top 20 at the
+   places around its base, and how often. Worked out when the crew is picked (planner.js
+   localLeaders: the same sample points and field as the Rate answer). */
+const leadersCache = new Map();
+function leadersFor(subj) {
+  if (!subj) return null;
   const spec = buildPlannerSpec();
-  let run;
-  if (!spec.ok) run = plannerBlockedHtml(spec);
-  else {
-    const cells = cushionLattice(subj.crew).length;
-    run = `${plannerContextHtml(spec, ` · ${cells} moat cells`)}
-      <div class="ic-row ic-filters" style="margin-top:6px">
-        <span class="ic-label" title="Cells with external-threat cushion under this read as thin/alarming">Thin &lt;</span>
-        ${plannerNum('pl-cushion-thin', cushionThinPerDay, 25, 25, 5000, 72)}<span class="hint">$/day (persisted)</span></div>
-      <div class="hint" style="margin-top:5px">Maps <b>${esc(subj.crew.id)}</b>'s held cells (rank ≤ ${MOAT_CONFIG.bandOuter})
-        by the $/day gap to the best <b>external</b> (non-same-company) competitor — how safely each cell is held, not how much it is worth. It is above $0 only where this crew undercuts <b>every</b> other company, so for most crews most cells read “≤ $0”; the <b>Rate sweep</b> view is the more general one.${
-        spec.scenario === 'probe' ? '' : ` In this scenario the ${spec.mates.filter(c => c.id !== subj.crew.id).length} company crew${spec.mates.filter(c => c.id !== subj.crew.id).length === 1 ? '' : 's'} in scope count as siblings, not threats.`}</div>
-      <button id="pl-run-cushion" class="btn btn-primary full" style="margin-top:8px">Map external-threat cushion</button>`;
+  if (!spec.ok) return null;
+  const key = plRunKey('leaders', subj, spec);
+  let r = leadersCache.get(key);
+  if (!r) {
+    r = { key, radius: plannerRadius, ...localLeaders(subj.crew, spec, plannerRadius) };
+    if (leadersCache.size > 24) leadersCache.clear();
+    leadersCache.set(key, r);
   }
-  const results = runIsFor(cushionRun, subj.crew) ? runCtxBanner(cushionRun) + renderCushionResults(cushionRun) : '';
-  return scenarioSectionHtml() + `<div class="section">${run}<div id="pl-cushion-results">${results}</div></div>`;
+  return r;
+}
+let leadersAll = false;   // the company list: the first eight, or all of them
+function leadersHtml(subj, L) {
+  const who = esc(subj.crew.hypo ? 'the test crew' : subj.crew.id), Who = who.charAt(0).toUpperCase() + who.slice(1);
+  const mine = subjectCompany(subj);
+  if (!L.n) return `<div class="empty-state">No US land lies within ${L.radius} mi of this point, so there is nowhere to rank it.</div>`;
+  const shown = leadersAll ? L.companies : L.companies.slice(0, 8);
+  const bar = (share) => `<span class="fd-bar"><i style="width:${share.toFixed(0)}%"></i></span><span class="num">${pct0(share)}</span>`;
+  const rows = shown.map(c => `<tr class="clickable${c.company === mine ? ' home' : ''}" data-company="${esc(c.company)}" tabindex="0" title="Open ${esc(plainCompany(c.company))}">
+      <td class="t-company">${esc(plainCompany(c.company))}${c.company === mine ? ' <span class="hint">its company</span>' : ''}</td>
+      <td class="fd-share">${bar(c.share)}</td><td class="num">${c.crews}</td><td class="num">${fmtRate(c.minRate)}</td></tr>`).join('');
+  const rankTxt = L.medianRank == null ? '' : ` Its typical rank there is <b>${ordinal(Math.round(L.medianRank))}</b> of ${L.competitors + 1} available crews.`;
+  return `<p class="result-lead" id="pl-leaders-lead">${Who} ranks top-${L.band} at <b>${pct0(L.subjectShare)}</b> of the places within ${L.radius} mi of its base.${rankTxt}</p>
+    <div class="pl-sub-h">Who is in the top ${L.band} there ${infoDot('Who holds the ground', `At each of the ${L.n} sample points within ${L.radius} mi of the base, the ${L.band} crews that rank first (this crew competing at its own rate). A company's share is the part of those points where it has at least one crew among them; “crews” is how many of its crews appear at any point, “from” its lowest rate among those. ${esc(plStampText())}.`)}</div>
+    <table class="dtable pl-leaders" id="pl-leaders"><thead><tr><th>Company</th><th>Top-${L.band} at</th><th class="num">Crews</th><th class="num">From</th></tr></thead>
+      <tbody><tr class="me"><td><b>${Who}</b></td><td class="fd-share">${bar(L.subjectShare)}</td><td class="num"></td><td class="num">${fmtRate(subj.crew.rate)}</td></tr>${rows}</tbody></table>
+    ${L.companies.length > 8 ? `<button type="button" class="btn btn-sm" id="pl-leaders-more" style="margin-top:6px">${leadersAll ? 'Show the first 8' : `Show all ${L.companies.length} companies`}</button>` : ''}`;
 }
 
-function runCushion() {
+function cushionBodyHtml(subj) {
+  const spec = buildPlannerSpec();
+  if (!spec.ok) return detailHeadHtml('cushion') + `<div class="section">${plannerBlockedHtml(spec)}</div>`;
+  const L = leadersFor(subj);
+  const key = plRunKey('cushion', subj, spec);
+  const r = plReady('cushion', subj);
+  const nSib = spec.scenario === 'probe' ? 0 : spec.mates.filter(c => c.id !== subj.crew.id).length;
+  const head = detailHeadHtml('cushion', spec, ` · ${cushionLattice(subj.crew).length} map cells within ${MOAT_CONFIG.maxRadius} mi${nSib ? ` · ${nSib} company crews count as sister crews, not rivals` : ''}`);
+  const gap = !r ? plPendingHtml('cushion', key, 'Measuring its lead where it is top-20…', 'pl-run-cushion') : renderCushionResults(r);
+  return head + `<div class="section" id="pl-cushion-results">
+      ${leadersHtml(subj, L)}
+      <div class="pl-next"><span class="pl-next-l">Next</span>
+        <button type="button" class="btn btn-sm" id="pl-rank-base" title="Ranks every crew for an incident at its base, in the Incident panel">Full ranking at its base</button>
+        <button type="button" class="btn btn-sm" data-tool="optimizer">Rate that would change this</button>
+      </div>
+      <div class="pl-sub-h" style="margin-top:14px">Its lead where it is top-${MOAT_CONFIG.bandOuter} ${infoDot('Cost gap', `In each map cell where <b>${esc(subj.crew.id)}</b> ranks top-${MOAT_CONFIG.bandOuter}, the dollars a day between it and the cheapest crew of <b>another company</b>: how safely the cell is held, not what it is worth. It is above $0 only where this crew undercuts every other company, so for most crews most cells read “≤ $0”. Drawn on the map while this question is open.`)}</div>
+      ${gap}
+    </div>`;
+}
+
+function runCushion({ bg = false } = {}) {
   const subj = plannerSubject();
   if (!subj) return;
   const spec = buildPlannerSpec();
-  if (!spec.ok) { renderPlannerPanel(); return; }
+  if (!spec.ok) return;
   cancelPlannerJob();
   const crew = subj.crew;
   const lattice = cushionLattice(crew);
   const sibIds = cushionSiblingIds(subj, spec);
   const snapshot = {
-    subjectId: crew.id, subjectKey: subjectKey(crew), ctx: runCtx(spec), spec, thinPerDay: cushionThinPerDay,
+    key: plRunKey('cushion', subj, spec), tool: 'cushion', crew,
+    subjectId: crew.id, subjectKey: subjectKey(crew), ctx: runCtx(spec, 'tool', 'cushion'), spec, thinPerDay: cushionThinPerDay,
     subject: { id: crew.id, rate: crew.rate, lat: crew.lat, lng: crew.lng },
     scenarioSiblings: sibIds ? sibIds.size : 0,
     band: MOAT_CONFIG.bandOuter, cells: [], t0: performance.now(),
   };
-  showProgress('External-threat cushion…');
+  plannerJobTool = 'cushion'; plannerJobBg = bg;
+  if (!bg) showProgress('Cost gap…');
   plannerJob = runChunked(lattice, ([lat, lng]) => {
     const cc = externalThreatCushionCell(crew, lat, lng, spec.field, spec.keep, sibIds);
     if (cc.rank <= snapshot.band) snapshot.cells.push({ lat, lng, ...cc });
   }, {
     chunk: 40,
-    onProgress: (d, t) => setProgress(`External-threat cushion… ${d}/${t}`),
+    onProgress: (d, t) => { if (!bg) setProgress(`Cost gap… ${d}/${t}`); },
     onDone: () => {
-      plannerJob = null; hideProgress();
+      plannerJob = null; plannerJobTool = null; if (!bg) hideProgress();
       snapshot.summary = cushionSummary(snapshot.cells, snapshot.thinPerDay);
       snapshot.elapsed = performance.now() - snapshot.t0;
       cushionRun = snapshot;
-      // Cushion replaces any active analytic overlay on the map (exclusive
-      // overlay convention), then draws + legends as the planner's layer.
-      if (STATE.activeOverlay) clearActiveOverlay();
-      sweepDrawn = false; MapView.clearSweepHighlight();
-      MapView.showCushionCells(crew, snapshot.cells, snapshot.thinPerDay);
-      showCushionLegend(crew, snapshot.thinPerDay, snapshot.ctx);
-      cushionDrawn = true;
-      syncMarkerNeutral();
-      renderPlannerPanel();
+      plannerRunDone('cushion');   // the cells are drawn by syncPlannerMap while the question is open
     },
   });
 }
@@ -3079,25 +4318,32 @@ function runCushion() {
 function renderCushionResults(r) {
   const s = r.summary;
   const perDay = (v) => (v == null ? '—' : (v < 0 ? '−' : '') + '$' + Math.abs(Math.round(v)).toLocaleString());
+  const small = s.withExternal < 10;
   const threatRows = s.threats.slice(0, 10).map((t) => `
     <tr class="clickable" data-dossier="${esc(t.id)}" title="Open competitor dossier">
-      <td><b>${esc(t.id)}</b></td><td>${esc(t.company || '—')}</td>
+      <td><b>${esc(t.id)}</b></td><td class="t-company">${esc(plainCompany(t.company || '—'))}</td>
       <td class="num">${fmtRate(t.rate)}</td>
-      <td class="num">${t.cells}</td><td class="num">${t.pctOfHeld.toFixed(0)}%</td></tr>`).join('');
+      <td class="num">${t.cells}</td><td class="num">${small ? '' : `${t.pctOfHeld.toFixed(0)}%`}</td></tr>`).join('');
+  // Empty and small bases (2026-11-30): with no held cells the grid showed "—" and "0 · 0%" as if
+  // that were a finding; with a handful, "Thin 100%" from one cell.
+  if (!s.heldCells) return `<div class="hint" id="pl-gap-none" style="margin-top:6px"><b>${esc(r.subjectId)}</b> is top-${r.band} in no map cell within ${MOAT_CONFIG.maxRadius} mi at this setting, so it has no lead to measure. The Rate question shows the rate at which it would start to rank.</div>`;
+  const thin = `<details class="pl-fold" data-fold="cushion"${plFold.cushion ? ' open' : ''}>
+      <summary><span>A gap under <b>$${r.thinPerDay}/day</b> counts as thin</span><span class="pl-change">change</span></summary>
+      <div class="ic-row ic-filters" style="margin-top:8px"><span class="ic-label">Thin &lt;</span>
+        ${plannerNum('pl-cushion-thin', cushionThinPerDay, 25, 25, 5000, 72)}<span class="hint">$/day (remembered on this computer)</span></div>
+    </details>`;
   return `
+    ${small ? `<div class="note-flag" style="margin-top:9px">Only ${s.withExternal} held cell${s.withExternal === 1 ? ' has' : 's have'} another company's crew behind ${s.withExternal === 1 ? 'it' : 'them'}, so counts are shown, not percentages.</div>` : ''}
     <div class="result-grid" style="margin-top:9px">
-      <div class="result-cell"><div class="rc-val">${perDay(s.medianPerDay)}</div><div class="rc-label">Median cushion (crew) $/day</div></div>
-      <div class="result-cell"><div class="rc-val">${s.thinCells} · ${s.thinPct.toFixed(0)}%</div><div class="rc-label">Thin &lt;$${r.thinPerDay}/day (of ${s.withExternal})</div></div>
-      <div class="result-cell"><div class="rc-val">${s.primaryThreat ? esc(s.primaryThreat.id) : '—'}</div><div class="rc-label">Primary external threat</div></div>
+      <div class="result-cell"><div class="rc-val">${perDay(s.medianPerDay)}</div><div class="rc-label">Median gap $/day</div></div>
+      <div class="result-cell"><div class="rc-val">${s.thinCells}${small ? '' : ` · ${s.thinPct.toFixed(0)}%`}</div><div class="rc-label">Thin (of ${s.withExternal})</div></div>
+      <div class="result-cell"><div class="rc-val">${s.primaryThreat ? esc(s.primaryThreat.id) : '—'}</div><div class="rc-label">Main other-company rival</div></div>
     </div>
-    <div class="hint" style="margin-top:5px">Held cells (rank ≤ ${r.band}): <b>${s.heldCells}</b> · with an external competitor: <b>${s.withExternal}</b>
-      · contested $0: <b>${s.contestedCells}</b> · external already cheaper: <b>${s.negativeCells}</b>
-      · sibling holds adjacent position: <b>${s.siblingAdjacentCells}</b> · ${(r.elapsed / 1000).toFixed(1)}s
-      <br>Siblings = ${r.spec.scenario === 'probe' ? 'same company as the subject' : `same company as the subject + the ${r.scenarioSiblings ?? 0} company crew${r.scenarioSiblings === 1 ? '' : 's'} in the ${SCENARIO_META[r.spec.scenario].label} scenario`}.</div>
-    ${ASSUME_HTML}
-    <div class="hint" style="margin-top:7px"><b>Top external threats</b> — by held cells where they sit as the best external (scope: crew).</div>
+    <div class="hint pl-runline">${s.heldCells} top-${r.band} cells ${infoDot('The cells behind this', `Held cells (rank ≤ ${r.band}): <b>${s.heldCells}</b> · with a crew of another company to compare with: <b>${s.withExternal}</b> · tied at $0: <b>${s.contestedCells}</b> · another company already cheaper: <b>${s.negativeCells}</b> · a sister crew is next behind it: <b>${s.siblingAdjacentCells}</b>.<br><br>Sister crews = ${r.spec.scenario === 'probe' ? 'the same company as the subject' : `the same company as the subject + the ${r.scenarioSiblings ?? 0} company crew${r.scenarioSiblings === 1 ? '' : 's'} in the ${SCENARIO_META[r.spec.scenario].label} scenario`}. Every place counts the same; competitors keep their published rates.`)}</div>
+    ${thin}
+    <div class="pl-sub-h" style="margin-top:10px">The crews closest behind it</div>
     <table class="dtable" style="margin-top:5px"><thead><tr>
-      <th>Threat</th><th>Company</th><th class="num">Rate</th><th class="num">Cells 2nd</th><th class="num">% of held</th>
+      <th>Crew</th><th>Company</th><th class="num">Rate</th><th class="num" title="Cells where this is the cheapest crew from another company">Cells</th><th class="num">% of held</th>
     </tr></thead><tbody>${threatRows}</tbody></table>`;
 }
 
@@ -3112,11 +4358,11 @@ function showCushionLegend(crew, thinPerDay, ctx = null) {
   const tick = (u, label, left = null) => `<span data-v="${u * thinPerDay}"${left == null ? '' : ` style="left:${left}%"`}>${label}</span>`;
   $('legend').hidden = false;
   $('legend').innerHTML = `
-    <div class="legend-title">External-threat cushion · ${esc(crew.id)} · $/day vs best external</div>
+    <div class="legend-title">Cost gap to other companies · ${esc(crew.id)} · $/day vs best external</div>
     <div class="legend-grad" style="background:linear-gradient(90deg,${stops.join(',')})"></div>
     <div class="legend-ticks">${tick(0, '≤$0')}${tick(1, `${short(thinPerDay)} thin`, at(1))}${tick(2, short(2 * thinPerDay), at(2))}${tick(6, `${short(6 * thinPerDay)}+`)}</div>
-    <div class="hint" style="margin-top:5px">Color = <b>a dollar amount</b>: warm = thin/contested, <b>cool (sky) = thickest cushion — the safest cells</b>, unlike the moat where green is the top.</div>
-    ${ctxStamp(...runCtxParts(ctx), '350 mi lattice · held cells only', 'availability: global thinning', 'markers: neutral')}`;
+    <div class="hint" style="margin-top:5px">Color = <b>a dollar amount</b>: warm = thin/contested, <b>cool (sky) = thickest cushion — the safest cells</b>, unlike crew coverage, where green is the top.</div>
+    ${ctxStamp(...runCtxParts(ctx), '350 mi lattice · held cells only', 'markers: neutral')}`;
 }
 
 /* ============ Rate sweep — cliffs & sibling inheritance (Phase 1, Step 3) ============
@@ -3141,75 +4387,37 @@ function sweepSiblingIds(subj, spec) {
 }
 
 function sweepBodyHtml(subj) {
-  if (!subj) return '<div class="section"><div class="hint">Pick a crew above.</div></div>';
   const spec = buildPlannerSpec();
-  const bandLabel = PLANNER_BANDS.find(([k]) => k === plannerBand)[1];
-  let run;
-  if (!spec.ok) run = plannerBlockedHtml(spec);
-  else {
-    const { rates, widened, stepUsed } = sweepGrid(subj.crew.rate, sweepGridCfg);
-    const nCells = sweepLattice(subj.crew).length;
-    const sibIds = sweepSiblingIds(subj, spec);
-    const sibs = sibIds.size;
-    // Only siblings that survive PL thinning can inherit a cell — count those too, so the
-    // label does not promise 29 inheritors when 20 are in the field at this PL.
-    const sibsAvail = effectiveFieldFor(subj.crew, spec.field, spec.keep).filter(c => sibIds.has(c.id)).length;
-    const sibNote = sibsAvail === sibs ? '' : ` (${sibsAvail} available at this PL)`;
-    if (!rates.length) return scenarioSectionHtml() + `<div class="section"><div class="note-flag">No rates to sweep for a ${fmtRate(subj.crew.rate)}/hr subject with this band — widen the band or raise the rate.</div></div>`;
-    const avail = plannerFieldSize(spec);
-    const fieldTxt = avail === spec.field.length ? `field ${avail} crews` : `field ${avail} of ${spec.field.length} crews available`;
-    run = `<div class="hint">${esc(SCENARIO_META[spec.scenario].full)} · ${esc(plStampText())} · ${fieldTxt}${spec.mates.length ? ` (${spec.mates.length} company crews exempt)` : ''}
-        · ${nCells} map cells within ${MOAT_CONFIG.maxRadius} mi · ${sibs} sibling${sibs === 1 ? '' : 's'}${sibNote}</div>
-      <div class="hint" style="margin-top:5px">Sweeps <b>${esc(subj.crew.id)}</b>'s rate over ${rates.length} steps${widened ? ` <b>(step widened to $${stepUsed.toFixed(2)} so the whole band fits in ${rates.length} steps)</b>` : ''}
-        ($${rates[0].toFixed(2)}–$${rates[rates.length - 1].toFixed(2)}/hr). Reports the <b>rate headroom</b> and maps each held cell's fate — retained / inherited by a sibling / lost.</div>
-      <button id="pl-run-sweep" class="btn btn-primary full" style="margin-top:8px" ${rates.length ? '' : 'disabled'}>Run rate sweep</button>`;
-  }
-  // The test (band + share) and the swept band: one line, details behind "change".
-  const inputs = `
-    <details class="section pl-fold" data-fold="inputs"${plFold.inputs ? ' open' : ''}>
-      <summary><span>Test: <b>${bandLabel}</b> in ≥ ${plannerThreshold}% of its map · rates ${sweepGridCfg.minPct}% … +${sweepGridCfg.maxPct}% of ${fmtRate(subj.crew.rate)} by $${sweepGridCfg.step}</span><span class="pl-change">change</span></summary>
-      <div class="ic-row ic-filters" style="margin-top:8px">
-        <span class="ic-label">Band</span>
-        <div class="seg seg-sm" id="pl-band">${PLANNER_BANDS.map(([k, l]) => `<button class="seg-btn${plannerBand === k ? ' active' : ''}" data-band="${k}">${l}</button>`).join('')}</div>
-        <span class="ic-op" title="Share of the map cells within ${MOAT_CONFIG.maxRadius} mi where the crew must rank in the band">≥</span>${plannerNum('pl-threshold', plannerThreshold, 5, 0, 100, 52)}<span class="hint">% of its map</span>
-      </div>
-      <div class="ic-row ic-filters"><span class="ic-label">Rates</span>
+  if (!spec.ok) return detailHeadHtml('sweep') + `<div class="section">${plannerBlockedHtml(spec)}</div>`;
+  const { rates, widened, stepUsed } = sweepGrid(subj.crew.rate, sweepGridCfg);
+  const nCells = sweepLattice(subj.crew).length;
+  const sibIds = sweepSiblingIds(subj, spec);
+  const sibs = sibIds.size;
+  // Only siblings that survive PL thinning can inherit a cell — count those too, so the
+  // label does not promise 29 inheritors when 20 are in the field at this PL.
+  const sibsAvail = effectiveFieldFor(subj.crew, spec.field, spec.keep).filter(c => sibIds.has(c.id)).length;
+  const sibNote = sibsAvail === sibs ? '' : ` (${sibsAvail} available at this PL)`;
+  const head = detailHeadHtml('sweep', spec, ` · ${nCells} map cells within ${MOAT_CONFIG.maxRadius} mi · ${sibs} sister crew${sibs === 1 ? '' : 's'}${sibNote}`);
+  const settings = `<details class="pl-fold" data-fold="sweep"${plFold.sweep ? ' open' : ''}>
+      <summary><span>Rates <b>$${rates.length ? rates[0].toFixed(2) : '—'}–$${rates.length ? rates[rates.length - 1].toFixed(2) : '—'}</b> in ${rates.length} steps${widened ? ` (step widened to $${stepUsed.toFixed(2)})` : ''}</span><span class="pl-change">change</span></summary>
+      <div class="ic-row ic-filters" style="margin-top:8px"><span class="ic-label">Range</span>
         ${plannerNum('pl-sweep-min', sweepGridCfg.minPct, 1, -50, 0, 52)}<span class="hint">%</span> …
         ${plannerNum('pl-sweep-max', sweepGridCfg.maxPct, 1, 0, 100, 52)}<span class="hint">% of current</span>
         step ${plannerNum('pl-sweep-step', sweepGridCfg.step, 0.05, 0.05, 5, 56)}<span class="hint">$/hr</span></div>
-      <div class="ic-row ic-filters"><span class="ic-label" title="A consecutive-step drop bigger than this % of the current-rate score is flagged as a cliff">Cliff &gt;</span>
+      <div class="ic-row ic-filters"><span class="ic-label" title="A step that changes its area by more than this % of the area at the current rate is listed as a cliff">Cliff &gt;</span>
         ${plannerNum('pl-sweep-noise', sweepNoisePct, 0.5, 0, 25, 52)}<span class="hint">% of current area</span></div>
-      <div class="hint" style="margin-top:5px">The distance is the moat's ${MOAT_CONFIG.maxRadius} mi, the same area the Moat overlay and the Margin view use.</div>
     </details>`;
-  const results = runIsFor(sweepRun, subj.crew) ? runCtxBanner(sweepRun) + renderSweepResults(sweepRun) : '';
-  return scenarioSectionHtml() + inputs + `<div class="section">${run}<div id="pl-sweep-results">${results}</div></div>`;
+  if (!rates.length) return head + `<div class="section"><div class="note-flag">No rates to show for a ${fmtRate(subj.crew.rate)}/hr crew with this range. Widen it below.</div>${settings}</div>`;
+  const r = plReady('sweep', subj);
+  if (!r) return head + `<div class="section" id="pl-sweep-results">${plPendingHtml('sweep', plRunKey('sweep', subj, spec), 'Ranking it across the map at each rate…', 'pl-run-sweep')}${settings}</div>`;
+  return head + `<div class="section" id="pl-sweep-results">${renderSweepResults(r)}${settings}</div>`;
 }
 
-/* ---- Rate headroom, read off a finished sweep ----
-   For every swept rate: the share of the crew's map cells (the 350-mi moat lattice) where it
-   ranks top-5 / top-10 / top-20. Headroom = the highest swept rate whose share for the chosen
-   band still meets the threshold — the Optimizer's rule, applied by the SAME function
-   (planner.js headroomFromRows). Nothing is ranked again: these are counts of the ranks
-   runSweep already produced. Band and threshold are the live settings, so changing either
-   re-reads a finished run at once, with no re-run. */
-function sweepShareRows(r) {
-  if (r._rows) return r._rows;
-  const n = r.cells.length;
-  r._rows = r.steps.map((st) => {
-    let t5 = 0, t10 = 0, t20 = 0, sum = 0;
-    for (const k of st.ranks) { if (k <= 5) t5++; if (k <= 10) t10++; if (k <= 20) t20++; sum += k; }
-    const pct = (c) => (n ? c / n * 100 : 0);
-    return { rate: st.rate, n, share: { top5: pct(t5), top10: pct(t10), top20: pct(t20) }, avg_rank: n ? sum / n : null, score: st.score };
-  });
-  return r._rows;
-}
-function sweepHeadroom(r) { return headroomFromRows(sweepShareRows(r), plannerBand, plannerThreshold); }
-
-function runSweepTool() {
+function runSweepTool({ bg = false } = {}) {
   const subj = plannerSubject();
   if (!subj) return;
   const spec = buildPlannerSpec();
-  if (!spec.ok) { renderPlannerPanel(); return; }
+  if (!spec.ok) return;
   const { rates, widened, stepUsed, baseInserted, baseRate } = sweepGrid(subj.crew.rate, sweepGridCfg);
   if (!rates.length) return;
   cancelPlannerJob();
@@ -3218,20 +4426,22 @@ function runSweepTool() {
   const sibIds = sweepSiblingIds(subj, spec);
   const lattice = sweepLattice(crew);
   const snapshot = {
-    subjectId: crew.id, subjectKey: subjectKey(crew), ctx: runCtx(spec), subject: crew, spec,
+    key: plRunKey('sweep', subj, spec), tool: 'sweep',
+    subjectId: crew.id, subjectKey: subjectKey(crew), ctx: runCtx(spec, 'tool', 'sweep'), subject: crew, spec,
     siblingIds: [...sibIds],
     grid: { ...sweepGridCfg, rates, truncated: false, widened, stepUsed, baseInserted, baseRate },
     band: MOAT_CONFIG.bandOuter, noisePct: sweepNoisePct,
     cells: [], t0: performance.now(),
   };
-  showProgress('Rate sweep…');
+  plannerJobTool = 'sweep'; plannerJobBg = bg;
+  if (!bg) showProgress('Rate map…');
   plannerJob = runChunked(lattice, ([lat, lng]) => {
     snapshot.cells.push(sweepCellRow(crew, lat, lng, effField, sibIds));
   }, {
     chunk: 30,
-    onProgress: (d, t) => setProgress(`Rate sweep… cell ${d}/${t}`),
+    onProgress: (d, t) => { if (!bg) setProgress(`Rate map… cell ${d}/${t}`); },
     onDone: () => {
-      plannerJob = null; hideProgress();
+      plannerJob = null; plannerJobTool = null; if (!bg) hideProgress();
       snapshot.steps = runSweep(crew, rates, snapshot.cells, { band: snapshot.band });
       snapshot.baseIdx = rates.indexOf(baseRate);
       const baseStep = snapshot.steps[snapshot.baseIdx];
@@ -3240,10 +4450,9 @@ function runSweepTool() {
       snapshot.surface = loseRateSurface(snapshot.steps, snapshot.cells, baseStep, crew, { band: snapshot.band });
       snapshot.elapsed = performance.now() - snapshot.t0;
       sweepRun = snapshot;
-      sweepRateIdx = rates.length - 1; // default view: the top of the swept band
-      if (STATE.activeOverlay) clearActiveOverlay();
-      drawSweepMap();
-      renderPlannerPanel();
+      sweepCliffOpen = null; sweepCliffAll.raise = false; sweepCliffAll.cut = false;
+      sweepRateIdx = snapshot.baseIdx; // opens on the current rate (was the top of the band); move the slider to compare
+      plannerRunDone('sweep');   // the cells are drawn by syncPlannerMap while the map view is open
     },
   });
 }
@@ -3261,12 +4470,10 @@ function sweepChartSvg(r) {
     `<rect x="${x(c.fromRate).toFixed(1)}" y="${P}" width="${Math.max(1.5, x(c.toRate) - x(c.fromRate)).toFixed(1)}" height="${H - 2 * P}" fill="rgba(239,68,68,.18)"/>`).join('');
   const cur = x(r.grid.baseRate);
   const slider = sweepRateIdx != null ? x(rates[sweepRateIdx]) : null;
-  const hd = sweepHeadroom(r).headroom, hx = hd != null ? x(hd) : null;
   return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;margin-top:8px;background:rgba(148,163,184,.08);border-radius:6px">
     ${cliffs}
     <line x1="${cur}" y1="${P}" x2="${cur}" y2="${H - P}" stroke="#94a3b8" stroke-dasharray="3 3" stroke-width="1"/>
     ${slider != null ? `<line x1="${slider}" y1="${P}" x2="${slider}" y2="${H - P}" stroke="#a78bfa" stroke-width="1.5"/>` : ''}
-    ${hx != null ? `<line x1="${hx}" y1="${P}" x2="${hx}" y2="${H - P}" stroke="#10b981" stroke-width="1.5" stroke-dasharray="5 2"/><text x="${hx < W / 2 ? hx + 3 : hx - 3}" y="${H - P - 3}" font-size="8" fill="#10b981" text-anchor="${hx < W / 2 ? 'start' : 'end'}">headroom</text>` : ''}
     <path d="${path(s => s.companyScore)}" fill="none" stroke="#8b5cf6" stroke-width="1.6" opacity=".85"/>
     <path d="${path(s => s.score)}" fill="none" stroke="#0ea5e9" stroke-width="2"/>
     <text x="${P}" y="${H - 2}" font-size="8" fill="#94a3b8">$${rates[0].toFixed(2)}</text>
@@ -3274,91 +4481,111 @@ function sweepChartSvg(r) {
     <text x="${cur + 3}" y="${P + 8}" font-size="8" fill="#94a3b8">current</text>
   </svg>
   <div class="hint" style="margin-top:3px"><span style="color:#0ea5e9">━</span> competitive area (crew)
-    · <span style="color:#8b5cf6">━</span> competitive area (company-net, ${MOAT_CONFIG.maxRadius}mi disc) · <span style="color:#10b981">┆</span> rate headroom · shaded = cliffs</div>`;
+    · <span style="color:#8b5cf6">━</span> competitive area (company-net, ${MOAT_CONFIG.maxRadius}mi disc) · shaded = cliffs</div>`;
 }
 
+/* Third pass: the cliff list as two short, ranked groups (raising: ground lost, losses first;
+   cutting: ground won), one compact row each with a bar for its size, the top 5 shown and the
+   rest one click away. A row opens to every crew crossed at that step, moves the rate slider to
+   it and pans the map there; hover and keyboard focus both flash its cells. T2C232 at PL3 had
+   37 cliffs in a 2,786 px list naming only the first crew crossed at each. */
+let sweepCliffOpen = null;                 // index into sweepRun.cliffs whose detail is open
+const sweepCliffAll = { raise: false, cut: false };
+function sweepCliffsHtml(r, sibSet, refTxt) {
+  if (!r.cliffs.length) return `<div class="sw-cliffs"><div class="sw-cl-head"><b>Cliffs</b>${infoDot('Cliffs', cliffDef(r))}</div><div class="hint">No cliffs above the ${r.noisePct}% threshold in this band.</div></div>`;
+  const isCut = (c) => c.toRate <= r.grid.baseRate + 1e-9;
+  const all = r.cliffs.map((c, i) => ({ c, i }));
+  const raise = all.filter(x => !isCut(x.c)).sort((p, q) => (q.c.lostKeys.length > 0) - (p.c.lostKeys.length > 0) || q.c.dScorePct - p.c.dScorePct);
+  const cut = all.filter(x => isCut(x.c)).sort((p, q) => q.c.dScorePct - p.c.dScorePct);
+  const maxPct = Math.max(...r.cliffs.map(c => c.dScorePct));
+  const biggest = all.slice().sort((p, q) => q.c.dScorePct - p.c.dScorePct)[0];
+  const dir = (c) => isCut(c) ? `$${c.toRate.toFixed(2)}→$${c.fromRate.toFixed(2)}` : `$${c.fromRate.toFixed(2)}→$${c.toRate.toFixed(2)}`;
+  const row = ({ c, i }, kind) => {
+    const n = c.lostKeys.length, slip = (c.slipKeys || []).length;
+    const top = c.crossed[0];
+    const open = sweepCliffOpen === i;
+    const cells = n ? `${n} cell${n === 1 ? '' : 's'}` : `rank in ${slip}`;
+    return `<div class="sw-cl ${kind}${open ? ' open' : ''}" data-cliff="${i}" tabindex="0" role="button" aria-expanded="${open}"
+        aria-label="${kind === 'raise' ? 'Raising' : 'Cutting'} $${c.fromRate.toFixed(2)} to $${c.toRate.toFixed(2)}: ${kind === 'raise' ? '−' : '+'}${c.dScorePct.toFixed(1)}%, ${cells}, ${c.crossed.length} crew${c.crossed.length === 1 ? '' : 's'} crossed">
+      <span class="sw-cl-rate">$${(kind === 'cut' ? c.toRate : c.fromRate).toFixed(2)}→$${(kind === 'cut' ? c.fromRate : c.toRate).toFixed(2)}</span>
+      <span class="sw-cl-bar"><i style="width:${Math.max(4, c.dScorePct / maxPct * 100).toFixed(0)}%"></i></span>
+      <span class="sw-cl-pct">${kind === 'raise' ? '−' : '+'}${c.dScorePct.toFixed(1)}%</span>
+      <span class="sw-cl-n">${cells}</span>
+      <span class="sw-cl-who">${top ? esc(top.id) : '—'}${c.crossed.length > 1 ? ` <span class="hint">+${c.crossed.length - 1}</span>` : ''}</span>
+    </div>${open ? cliffDetailHtml(c, kind, sibSet, refTxt, r) : ''}`;
+  };
+  const group = (list, kind, title, sub) => {
+    if (!list.length) return '';
+    const showAll = sweepCliffAll[kind] || list.some((x, k) => k >= 5 && x.i === sweepCliffOpen);
+    const shown = showAll ? list : list.slice(0, 5);
+    return `<div class="sw-cl-group ${kind}">
+      <div class="sw-cl-gt"><b>${title}</b> <span class="hint">${list.length} · ${sub}</span></div>
+      ${shown.map(x => row(x, kind)).join('')}
+      ${list.length > 5 ? `<button type="button" class="btn btn-sm sw-cl-more" data-cmore="${kind}">${showAll ? 'Show the top 5' : `Show all ${list.length}`}</button>` : ''}
+    </div>`;
+  };
+  return `<div class="sw-cliffs">
+    <div class="sw-cl-head"><b>Cliffs</b>${infoDot('Cliffs', cliffDef(r))}</div>
+    <div class="sw-cl-sum">${r.cliffs.length} step${r.cliffs.length === 1 ? '' : 's'} change its area by more than ${r.noisePct}%: <b>${raise.length}</b> when raising the rate${cut.length ? `, <b>${cut.length}</b> when cutting it` : ''}. ${biggest ? `Largest: <b>${dir(biggest.c)}</b> (${isCut(biggest.c) ? '+' : '−'}${biggest.c.dScorePct.toFixed(1)}%).` : ''}</div>
+    ${group(raise, 'raise', 'Raising the rate', 'ground lost, cells lost first, then largest')}
+    ${group(cut, 'cut', 'Cutting the rate', 'ground won, largest first')}
+  </div>`;
+}
+const d0 = () => document.activeElement;
+function cliffDef(r) {
+  return `A cliff is one step of the sweep where the crew’s competitive area changes by more than ${r.noisePct}% of its area at the current rate (the threshold is under Settings). <b>Raising</b> rows are ground it loses by going up to that rate; <b>cutting</b> rows are ground it would win by coming down to it. The bar is the size of the change; "cells" are map cells that leave (or enter) the top ${r.band}; "rank in N" means no cell leaves but its rank slips in N cells. The name is the crew crossed in the most cells. Hover or focus a row to flash its cells; click or press Enter to list every crew crossed, move the slider to that rate and pan the map there.`;
+}
+function cliffDetailHtml(c, kind, sibSet, refTxt, r) {
+  const rowsHtml = c.crossed.map(x => `<tr><td title="${esc(x.company)}"><span class="dossier-link" data-dossier="${esc(x.id)}" title="Open competitor dossier">${esc(x.id)}</span>${sibSet.has(x.id) ? ' <span class="hint">same co.</span>' : ''}</td><td>${esc(plainCompany(x.company))}</td><td class="num">${fmtRate(x.rate)}</td><td class="num">${x.cells}</td><td class="num">${x.exactRateMin != null ? fmtRate(x.exactRateMin) : '—'}</td></tr>`).join('');
+  return `<div class="sw-cl-detail">
+    <div class="hint">${kind === 'raise' ? `Going from $${c.fromRate.toFixed(2)} to $${c.toRate.toFixed(2)}` : `Coming down from $${c.toRate.toFixed(2)} to $${c.fromRate.toFixed(2)}`}: ${kind === 'raise' ? '−' : '+'}${c.dScorePct.toFixed(1)}% of ${refTxt(c)}${c.region ? ` · ${esc(c.region)}` : ''}. ${c.crossed.length} crew${c.crossed.length === 1 ? '' : 's'} crossed:</div>
+    <div class="table-scroll sw-cl-tbl"><table class="dtable"><thead><tr><th>Crew</th><th>Company</th><th class="num">Rate</th><th class="num">Cells</th><th class="num" title="The exact rate at which the subject first costs more than this crew at one of those cells">Crosses at</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>
+  </div>`;
+}
+
+/* What the chosen rate does to the ground it holds, in cells (2026-12-18: this was three
+   tiles of a relative "area index", which said little on its own). Counts come from the same
+   classifyFates the map colours use, so the bar and the map always agree. */
+function sweepReadoutHtml(r, idx) {
+  const rates = r.grid.rates, base = r.steps[r.baseIdx], step = r.steps[idx];
+  const who = r.subject && r.subject.hypo ? 'the test crew' : esc(r.subjectLabel || (r.subject && r.subject.id) || 'it');
+  let held = 0; for (let i = 0; i < base.ranks.length; i++) if (base.ranks[i] <= r.band) held++;
+  const idxTxt = `Area index ${base.score.toFixed(1)}${idx === r.baseIdx ? '' : ` → ${step.score.toFixed(1)}`}`;
+  const idxDot = infoDot('Area index', `${idxTxt}; for its company ${base.companyScore.toFixed(1)}${idx === r.baseIdx ? '' : ` → ${step.companyScore.toFixed(1)}`}. A relative index: the sum over map cells of rank strength (1.0 at #1, 0.7 at #10, 0.35 at #20, 0 by #40). It weighs a cell held at #1 above a cell held at #20, which the counts here do not. Compare it across rates; it is not a cell count or dollars.`);
+  if (idx === r.baseIdx) return `
+    <p class="result-lead" id="pl-sweep-lead">At its rate, <b>$${r.grid.baseRate.toFixed(2)}</b>, ${who} ranks top-${r.band} in <b>${held.toLocaleString()}</b> of the ${r.cells.length.toLocaleString()} map cells within ${MOAT_CONFIG.maxRadius} mi. Move the slider to see what another rate would change. ${idxDot}</p>`;
+  const n = { [FATE.RETAINED]: 0, [FATE.INHERITED]: 0, [FATE.LOST]: 0, [FATE.GAINED]: 0 };
+  for (const f of classifyFates(base, step, r.cells, r.subject, rates[idx], { band: r.band })) n[f.fate]++;
+  const kept = n[FATE.RETAINED], sis = n[FATE.INHERITED], lost = n[FATE.LOST], gained = n[FATE.GAINED];
+  const total = Math.max(1, kept + sis + lost + gained);
+  const seg = (f, v) => (v ? `<i style="width:${(v / total * 100).toFixed(2)}%;background:${rgbCss(FATE_COLORS[f])}"></i>` : '');
+  const key = (f, v, label) => `<span class="sw-fk"><span class="cov-legend-swatch" style="background:${rgbCss(FATE_COLORS[f])}"></span><b>${v.toLocaleString()}</b> ${label}</span>`;
+  const up = rates[idx] > r.grid.baseRate;
+  return `
+    <p class="result-lead" id="pl-sweep-lead">At <b>$${rates[idx].toFixed(2)}</b>, ${up ? `$${(rates[idx] - r.grid.baseRate).toFixed(2)} above` : `$${(r.grid.baseRate - rates[idx]).toFixed(2)} below`} its rate, ${who} would rank top-${r.band} in <b>${(kept + gained).toLocaleString()}</b> map cells, against ${held.toLocaleString()} now. ${idxDot}</p>
+    <div class="sw-fates" role="img" aria-label="${kept} kept, ${sis} taken by a sister crew, ${lost} lost to another company, ${gained} gained">${seg(FATE.RETAINED, kept)}${seg(FATE.INHERITED, sis)}${seg(FATE.LOST, lost)}${seg(FATE.GAINED, gained)}</div>
+    <div class="sw-fkeys">${key(FATE.RETAINED, kept, 'kept')}${key(FATE.INHERITED, sis, 'to a sister crew')}${key(FATE.LOST, lost, 'to another company')}${key(FATE.GAINED, gained, 'gained')}</div>`;
+}
 function renderSweepResults(r) {
   const rates = r.grid.rates;
-  const idx = sweepRateIdx ?? rates.length - 1;
-  const stepNow = r.steps[idx], base = r.steps[r.baseIdx];
-  const pct = (v, b) => b ? ((v / b) * 100 - 100).toFixed(1) + '%' : '—';
+  const idx = sweepRateIdx ?? r.baseIdx;
   const sibSet = new Set(r.siblingIds || []);
   const refTxt = (c) => (c.refKind === 'peak' ? 'the peak competitive area in this band (crew) — it holds none at the current rate' : 'current competitive area (crew)');
-  const cliffRows = r.cliffs.map((c, i) => {
-    const top = c.crossed[0];
-    const sibTag = top && sibSet.has(top.id) ? ' <span class="hint">(same company)</span>' : '';
-    // A step entirely BELOW the current rate is not something the crew stands to lose — it is
-    // what a rate CUT would win. Say it that way round.
-    if (c.toRate <= r.grid.baseRate + 1e-9) {
-      const n = c.lostKeys.length;
-      return `<div class="hint clickable sweep-cliff" data-cliff="${i}" style="margin-top:6px;padding:6px 8px;border:1px solid rgba(139,92,246,.4);border-radius:6px">
-        <b>Below the current rate</b> — cutting from $${c.toRate.toFixed(2)} to <b>$${c.fromRate.toFixed(2)}/hr</b> gets under <b>${top ? `<span class="dossier-link" data-dossier="${esc(top.id)}" title="Open competitor dossier">${esc(top.id)}</span>` : '—'}</b>${sibTag}${c.crossed.length > 1 ? ` <span class="hint">(+${c.crossed.length - 1} more)</span>` : ''};
-        ${n ? `gains ${n} cell${n === 1 ? '' : 's'}` : `improves rank in ${(c.slipKeys || []).length} cell${(c.slipKeys || []).length === 1 ? '' : 's'}`}
-        (+${c.dScorePct.toFixed(1)}% of ${refTxt(c)})${c.region ? ` · ${esc(c.region)}` : ''}</div>`;
-    }
-    const more = c.crossed.length > 1 ? ` <span class="hint">(+${c.crossed.length - 1} more)</span>` : '';
-    const exact = top && top.exactRateMin != null
-      ? ` · first exact crossing <b>$${top.exactRateMin.toFixed(2)}/hr</b>` : '';
-    return `<div class="hint clickable sweep-cliff" data-cliff="${i}" style="margin-top:6px;padding:6px 8px;border:1px solid rgba(239,68,68,.35);border-radius:6px">
-      <b>$${c.fromRate.toFixed(2)} → $${c.toRate.toFixed(2)}/hr</b>: cross <b>${top ? `<span class="dossier-link" data-dossier="${esc(top.id)}" title="Open competitor dossier">${esc(top.id)}</span>` : '—'}</b>${sibTag}${more};
-      ${c.lostKeys.length ? `lose ${c.lostKeys.length} cell${c.lostKeys.length === 1 ? '' : 's'}`
-        : `no cell leaves the top-${r.band} — rank slips in ${(c.slipKeys || []).length} cell${(c.slipKeys || []).length === 1 ? '' : 's'}`}
-      (−${c.dScorePct.toFixed(1)}% of ${refTxt(c)})${c.region ? ` · ${esc(c.region)}` : ''}${exact}</div>`;
-  }).join('') || '<div class="hint" style="margin-top:6px">No cliffs above the noise threshold in this band.</div>';
-  // ---- rate headroom (was the separate Optimizer) ----
-  const rows = sweepShareRows(r), head = sweepHeadroom(r);
-  const bandLabel = PLANNER_BANDS.find(([k]) => k === plannerBand)[1];
-  const shareOf = (row) => row.share[plannerBand];
-  const lowRate = rates[0], topRate = rates[rates.length - 1], curRow = rows[r.baseIdx];
-  const atTop = head.headroom != null && head.headroom >= topRate - 1e-9;
-  const gap = head.headroom != null ? head.headroom - r.grid.baseRate : null;
-  const gapTxt = gap == null ? '' : Math.abs(gap) < 0.005 ? 'exactly its current rate'
-    : `${fmtRate(Math.abs(gap))} ${gap > 0 ? 'above' : 'below'} its current ${fmtRate(r.grid.baseRate)}`;
-  const headNote = head.headroom == null
-    ? `No swept rate passes: even at ${fmtRate(lowRate)} it is ${bandLabel} in ${shareOf(rows[0]).toFixed(0)}% of its map (needs ${plannerThreshold}%). <button id="pl-sweep-lower" class="btn btn-sm" type="button" title="Extend the swept band 15% further down and run again">Look at lower rates</button>`
-    : atTop ? `It still passes at the top of the swept band, ${gapTxt}. Widen the band (change, above) to find where it stops.`
-    : `<b>${fmtRate(head.headroom)}</b> is the highest swept rate that passes — ${gapTxt}${gap < -0.005 ? ', so it does <b>not</b> pass at its current rate' : ''}.`;
-  const every = Math.max(1, Math.ceil(rows.length / 22));
-  const hIdx = head.headroom != null ? rows.findIndex(x => x.rate === head.headroom) : -1;
-  const tableRows = rows.map((row, i) => {
-    if (i % every !== 0 && i !== r.baseIdx && i !== hIdx && i !== rows.length - 1) return '';
-    const ok = shareOf(row) >= plannerThreshold, isCur = i === r.baseIdx, isHead = i === hIdx;
-    return `<tr${isHead ? ' style="font-weight:700;background:rgba(16,185,129,.14)"' : isCur ? ' class="me"' : ''}>
-      <td>${fmtRate(row.rate)}${isHead ? ' ◂ headroom' : ''}${isCur ? ' <span class="hint">current</span>' : ''}</td>
-      <td class="num">${row.share.top5.toFixed(0)}%</td><td class="num">${row.share.top10.toFixed(0)}%</td><td class="num">${row.share.top20.toFixed(0)}%</td>
-      <td class="num">${row.score.toFixed(1)}</td><td class="num">${ok ? '✓' : '—'}</td></tr>`;
-  }).join('');
+  const cliffRows = sweepCliffsHtml(r, sibSet, refTxt);
   return `
-    <div class="result-grid" style="margin-top:9px" id="pl-sweep-head" data-headroom="${head.headroom == null ? '' : head.headroom}" data-share-now="${shareOf(curRow).toFixed(4)}">
-      <div class="result-cell"><div class="rc-val">${head.headroom == null ? '—' : (atTop ? '≥ ' : '') + fmtRate(head.headroom)}</div><div class="rc-label">Rate headroom</div></div>
-      <div class="result-cell"><div class="rc-val">${shareOf(curRow).toFixed(0)}%</div><div class="rc-label">${bandLabel} share @ current</div></div>
-      <div class="result-cell"><div class="rc-val">${base.score.toFixed(1)}</div><div class="rc-label">Area @ current (crew)</div></div>
-    </div>
-    <div class="hint" style="margin-top:5px">${headNote}</div>
-    <div class="hint" style="margin-top:3px">Headroom = the highest swept rate at which it ranks ${bandLabel} in ≥ ${plannerThreshold}% of the ${r.cells.length} map cells within ${MOAT_CONFIG.maxRadius} mi.${head.nonMonotonic ? ` ⚠ Not contiguous: it also fails at a lower swept rate (passing rates: ${head.qualifyingRates.slice(0, 6).map(x => '$' + x.toFixed(2)).join(', ')}${head.qualifyingRates.length > 6 ? '…' : ''}).` : ''}</div>
-    <details class="pl-ratetable" style="margin-top:6px"><summary class="hint" style="cursor:pointer">Rate table — band shares at each swept rate</summary>
-      <table class="dtable" style="margin-top:6px"><thead><tr>
-        <th>Rate</th><th class="num">Top-5</th><th class="num">Top-10</th><th class="num">Top-20</th><th class="num">Area</th><th class="num">≥${plannerThreshold}%</th>
-      </tr></thead><tbody>${tableRows}</tbody></table></details>
-    <div class="section-title" style="margin-top:12px;display:block;margin-bottom:0">On the map ·<span id="pl-sweep-on">$${rates[idx].toFixed(2)}</span>/hr <span class="hint" style="text-transform:none;letter-spacing:0;font-weight:400">— pick another rate with the slider below</span></div>
-    <div class="result-grid" style="margin-top:6px">
-      <div class="result-cell"><div class="rc-val">${shareOf(rows[idx]).toFixed(0)}%</div><div class="rc-label">${bandLabel} share @ $${rates[idx].toFixed(2)}</div></div>
-      <div class="result-cell"><div class="rc-val">${stepNow.score.toFixed(1)} · ${pct(stepNow.score, base.score)}</div><div class="rc-label">Area @ $${rates[idx].toFixed(2)} (crew)</div></div>
-      <div class="result-cell"><div class="rc-val">${stepNow.companyScore.toFixed(1)} · ${pct(stepNow.companyScore, base.companyScore)}</div><div class="rc-label">Area @ $${rates[idx].toFixed(2)} (company-net)</div></div>
-    </div>
+    <div id="pl-sweep-readout">${sweepReadoutHtml(r, idx)}</div>
     ${sweepChartSvg(r)}
     <div class="ic-row ic-filters" style="margin-top:8px"><span class="ic-label">Rate</span>
       <input id="pl-sweep-rate" class="range" type="range" aria-label="Swept rate to display" min="0" max="${rates.length - 1}" step="1" value="${idx}" style="flex:1">
       <span class="hint" id="pl-sweep-rate-out" style="min-width:64px;text-align:right"><b>$${rates[idx].toFixed(2)}</b></span></div>
     <div class="seg seg-sm" id="pl-sweep-view" style="margin-top:6px">
       <button class="seg-btn${sweepView === 'diff' ? ' active' : ''}" data-sview="diff">Diff vs current</button>
-      <button class="seg-btn${sweepView === 'surface' ? ' active' : ''}" data-sview="surface">Lose-rate surface</button>
+      <button class="seg-btn${sweepView === 'surface' ? ' active' : ''}" data-sview="surface" title="For each cell, the rate at which this crew would drop out of the top ${r.band} there">Rate it drops out</button>
     </div>
     ${ASSUME_HTML}
-    <div class="hint" style="margin-top:7px"><b>Cliffs</b> — steps where competitive area changes by &gt;${r.noisePct}% of the current-rate area (crew). Red = lost by raising the rate; violet = won by cutting it. Hover to flash the affected region.</div>
     ${cliffRows}
     <div class="hint" style="margin-top:6px">Grid ${rates.length} steps${r.grid.widened ? ` (step widened to $${r.grid.stepUsed.toFixed(2)} to cover the whole band)` : ''} · band top-${r.band}
-      · siblings via ${r.spec.scenario === 'probe' ? 'company' : 'scenario mates'} · ${(r.elapsed / 1000).toFixed(1)}s</div>`;
+      · same-company crews: ${r.spec.scenario === 'probe' ? 'its own company' : 'the scenario’s company crews'} · ${(r.elapsed / 1000).toFixed(1)}s</div>`;
 }
 
 function drawSweepMap() {
@@ -3369,7 +4596,7 @@ function drawSweepMap() {
   if (STATE.activeOverlay) clearActiveOverlay();
   cushionDrawn = false;
   const rates = r.grid.rates;
-  const idx = sweepRateIdx ?? rates.length - 1;
+  const idx = sweepRateIdx ?? r.baseIdx;
   if (sweepView === 'diff') {
     const fates = classifyFates(r.steps[r.baseIdx], r.steps[idx], r.cells, r.subject, rates[idx], { band: r.band });
     MapView.showSweepFates(r.subject, fates, FATE_COLORS,
@@ -3391,18 +4618,18 @@ function showSweepLegend(mode, lo, hi, ctx = null) {
   if (mode === 'diff') {
     const sw = (f, label) => `<span><span class="cov-legend-swatch" style="background:${rgbCss(FATE_COLORS[f])}"></span>${label}</span>`;
     $('legend').innerHTML = `
-      <div class="legend-title">Rate-sweep diff vs current · cell fate</div>
-      <div style="display:flex;gap:10px;flex-wrap:wrap;font-size:10px">
-        ${sw(FATE.RETAINED, 'retained')}${sw(FATE.INHERITED, 'inherited (sibling)')}${sw(FATE.LOST, 'lost')}${sw(FATE.GAINED, 'gained')}</div>
-      <div class="hint" style="margin-top:5px">Colors = <b>categorical fates</b> vs the current rate — not a strength gradient.</div>
-      ${ctxStamp(...runCtxParts(ctx), '350 mi lattice', 'availability: global thinning', 'markers: neutral')}`;
+      <div class="legend-title">Rate map: each cell at the chosen rate vs now</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12px">
+        ${sw(FATE.RETAINED, 'kept')}${sw(FATE.INHERITED, 'taken by a sister crew')}${sw(FATE.LOST, 'lost to another company')}${sw(FATE.GAINED, 'gained')}</div>
+      <div class="hint" style="margin-top:5px">Colours are <b>outcomes</b> against the current rate, not a strength scale.</div>
+      ${ctxStamp(...runCtxParts(ctx), `${MOAT_CONFIG.maxRadius} mi around the base`, 'crew dots: gray')}`;
   } else {
     $('legend').innerHTML = `
-      <div class="legend-title">Lose-rate surface · rate at which each cell is ceded</div>
+      <div class="legend-title">Rate map: the rate at which each cell drops out</div>
       <div class="legend-grad" style="background:linear-gradient(90deg,rgb(220,38,38),rgb(245,158,11),rgb(132,204,22),rgb(20,184,166),rgb(14,165,233))"></div>
       <div class="legend-grad-labels"><span>lost just above $${lo.toFixed(2)} (current) · fragile</span><span>held past $${hi.toFixed(2)}</span></div>
-      <div class="hint" style="margin-top:5px">Color = <b>a rate</b> (equal colors = rate isochrones): warm = lost early, <b>sky = held through the whole swept grid — the most defensible cells</b>.</div>
-      ${ctxStamp(...runCtxParts(ctx), '350 mi lattice', 'availability: global thinning', 'markers: neutral')}`;
+      <div class="hint" style="margin-top:5px">Colour is <b>a rate</b>: warm cells drop out of the top ${MOAT_CONFIG.bandOuter} soon above the current rate; sky-blue cells stay in across the whole range tested.</div>
+      ${ctxStamp(...runCtxParts(ctx), `${MOAT_CONFIG.maxRadius} mi around the base`, 'crew dots: gray')}`;
   }
 }
 
@@ -3418,19 +4645,75 @@ function wirePlannerWorkspace(panel) {
   const blockedCov = el('#planner-open-cov', panel);
   if (blockedCov) blockedCov.addEventListener('click', () => { if (STATE.activeOverlay !== 'coverage') toggleCoverage(); });
 
-  panel.querySelectorAll('#pl-subject .seg-btn').forEach(b =>
-    b.addEventListener('click', () => { plannerSubjectKind = b.dataset.subj; renderPlannerPanel(); }));
-  panel.querySelectorAll('#pl-tools [data-tool]').forEach(b =>
-    b.addEventListener('click', () => { plannerTool = b.dataset.tool; renderPlannerPanel(); }));
+  panel.querySelectorAll('#pl-subject [data-subj]').forEach(b =>
+    b.addEventListener('click', () => {
+      const before = plannerFocus === 'company' ? 'company' : plannerSubjectKind;
+      if (b.dataset.subj === 'company') { plannerFocus = 'company'; plannerAuditCompany = null; }
+      else { plannerFocus = 'crew'; plannerSubjectKind = b.dataset.subj; }
+      if (before !== b.dataset.subj) {
+        hypoReplaceIds = new Set();                 // ticks belong to the subject they were made for
+        releasePlannerLayers();                     // rate map / cost gap cells
+        MapView.clearPlannerSites();                // finder rings
+      }
+      renderPlannerPanel();
+    }));
+  const affCo = el('#pl-aff-co', panel);
+  if (affCo) affCo.addEventListener('change', () => { plannerHypoCompany = affCo.value; hypoReplaceIds = new Set(); renderPlannerPanel(); });
+  // company audit rows <-> map
+  panel.querySelectorAll('tr.audit-row').forEach(tr => {
+    const row = () => auditRun && auditRun.rows.find(x => x.crew.id === tr.dataset.audit);
+    const show = () => { const x = row(); if (x) MapView.highlightAuditCrew(x.fold.newCells || [], x.fold.sharedCells || []); };
+    const back = () => { const p = auditPinned && auditRun && auditRun.rows.find(x => x.crew.id === auditPinned); if (p) MapView.highlightAuditCrew(p.fold.newCells || [], p.fold.sharedCells || []); else MapView.clearAuditHighlight(); };
+    tr.addEventListener('mouseenter', show); tr.addEventListener('focus', show);
+    tr.addEventListener('mouseleave', back); tr.addEventListener('blur', back);
+    tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tr.click(); } });
+    tr.addEventListener('click', () => {
+      auditPinned = auditPinned === tr.dataset.audit ? null : tr.dataset.audit;
+      panel.querySelectorAll('tr.audit-row').forEach(x => x.classList.toggle('me', x.dataset.audit === auditPinned));
+      back();
+    });
+  });
+  panel.querySelectorAll('[data-tool]').forEach(b =>
+    b.addEventListener('click', () => { plannerTool = b.dataset.tool; renderPlannerPanel(); const body = el('.panel-body', panel); const q = el('.pl-q.active', panel); if (b.closest('.pl-next') && body && q) body.scrollTop = Math.max(0, q.offsetTop - 8); }));
+  // company questions, the company rate table and the company list of the nearby ground
+  panel.querySelectorAll('[data-coq]').forEach(b =>
+    b.addEventListener('click', () => { plannerCoTool = b.dataset.coq; renderPlannerPanel(); }));
+  panel.querySelectorAll('[data-crsort]').forEach(b =>
+    b.addEventListener('click', () => { coRatesSort = b.dataset.crsort; renderPlannerPanel(); }));
+  const onRow = (tr, fn) => { tr.addEventListener('click', fn); tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } }); };
+  panel.querySelectorAll('tr[data-corate]').forEach(tr => onRow(tr, () => {
+    const c = DATA.byId[tr.dataset.corate];
+    if (!c) return;
+    plannerFocus = 'crew'; plannerSubjectKind = 'real'; plannerTool = 'optimizer';
+    selectCrew(c, { fly: true, reveal: false });
+    renderPlannerPanel();
+  }));
+  panel.querySelectorAll('tr[data-company]').forEach(tr => onRow(tr, () => openCompany(tr.dataset.company)));
+  const fMore = el('#pl-finder-more', panel);
+  if (fMore) fMore.addEventListener('click', () => { finderShowAll = !finderShowAll; renderPlannerPanel(); });
+  const more = el('#pl-leaders-more', panel);
+  if (more) more.addEventListener('click', () => { leadersAll = !leadersAll; renderPlannerPanel(); });
+  const rankBase = el('#pl-rank-base', panel);
+  if (rankBase) rankBase.addEventListener('click', () => { const sj = plannerSubject(); if (sj) dropIncident(sj.crew.lat, sj.crew.lng); });
+  const siteHypo = el('#pl-site-hypo', panel);
+  if (siteHypo) siteHypo.addEventListener('click', putTestCrewAtSite);
+  const toAudit = el('#pl-to-audit', panel);
+  if (toAudit) toAudit.addEventListener('click', () => { const sj = plannerSubject(); plannerAuditCompany = subjectCompany(sj); plannerFocus = 'company'; plannerCoTool = 'audit'; renderPlannerPanel(); });
   const qRate = el('#pl-tools [data-q="rate"]', panel);
   if (qRate) qRate.addEventListener('click', () => { plannerTool = lastRateTool; renderPlannerPanel(); });
-  panel.querySelectorAll('#pl-scenario .seg-btn').forEach(b =>
-    b.addEventListener('click', () => { hypoScenario = b.dataset.scn; renderPlannerPanel(); }));
+  panel.querySelectorAll('#pl-scenario [data-scn]').forEach(b =>
+    b.addEventListener('click', () => {
+      const s = plannerSubject();
+      if (s && !s.crew.hypo) realScenario = b.dataset.scn; else hypoScenario = b.dataset.scn;
+      renderPlannerPanel();
+    }));
   panel.querySelectorAll('details[data-fold]').forEach(dt =>
     dt.addEventListener('toggle', () => { plFold[dt.dataset.fold] = dt.open; }));
   // the hypothetical is edited in place
   const hRate = el('#pl-hypo-rate', panel);
   if (hRate) hRate.addEventListener('change', () => commitHypoRate(parseFloat(hRate.value)));
+  panel.querySelectorAll('[data-pnudge]').forEach(b => b.addEventListener('click', (e) =>
+    commitHypoRate((parseFloat(hRate.value) || hypoDraftRate) + parseFloat(b.dataset.pnudge) * (e.shiftKey ? 4 : 1))));
   const hPlace = el('#pl-hypo-place', panel);
   if (hPlace) hPlace.addEventListener('click', () => {
     if (STATE.mode === 'hypo_placing') return cancelHypoPlacement();
@@ -3438,7 +4721,7 @@ function wirePlannerWorkspace(panel) {
   });
   const hRemove = el('#pl-hypo-remove', panel);
   if (hRemove) hRemove.addEventListener('click', removeHypoCrew);
-  panel.querySelectorAll('#pl-band .seg-btn').forEach(b =>
+  panel.querySelectorAll('#pl-band [data-band]').forEach(b =>
     b.addEventListener('click', () => { plannerBand = b.dataset.band; renderPlannerPanel(); }));
   panel.querySelectorAll('#pl-redund-mode .seg-btn').forEach(b =>
     b.addEventListener('click', () => { redundMode = b.dataset.rmode; renderPlannerPanel(); }));
@@ -3450,29 +4733,27 @@ function wirePlannerWorkspace(panel) {
     if (inp) inp.addEventListener('change', () => { const v = parseFloat(inp.value); if (!isNaN(v)) fn(v); renderPlannerPanelSoon(); });
   };
   numCommit('pl-threshold', v => { plannerThreshold = Math.max(0, Math.min(100, v)); });
-  numCommit('pl-gmin', v => { if (v > 0) plannerRateGrid.min = v; });
-  numCommit('pl-gmax', v => { if (v > 0) plannerRateGrid.max = v; });
-  numCommit('pl-gstep', v => { if (v > 0) plannerRateGrid.step = Math.max(0.01, v); });   // rates are cents; below 1¢ the grid collapses into duplicates
   numCommit('pl-radius', v => { plannerRadius = Math.max(ZONE_SIM.minRadius, Math.min(ZONE_SIM.maxRadius, v)); });
   const maxInp = el('#pl-finder-max', panel);
   if (maxInp) maxInp.addEventListener('change', () => { const v = parseInt(maxInp.value, 10); if (!isNaN(v) && v > 0) plannerMaxCandidates = v; renderPlannerPanelSoon(); });
 
-  const runBtn = (id, fn) => { const b = el('#' + id, panel); if (b) b.addEventListener('click', fn); };
-  runBtn('pl-run-finder', runFinder);
-  runBtn('pl-run-redund', runRedundancy);
-  runBtn('pl-run-audit', runCompanyAudit);
-  runBtn('pl-run-cushion', runCushion);
+  // "Run it": only shown when a run was stopped before it finished
+  const runBtn = (id, tool) => { const b = el('#' + id, panel); if (b) b.addEventListener('click', () => { plStart(tool, {}); renderPlannerPanel(); }); };
+  runBtn('pl-run-finder', 'finder');
+  runBtn('pl-run-redund', 'redund');
+  runBtn('pl-run-audit', 'audit');
+  runBtn('pl-run-corates', 'corates');
+  runBtn('pl-run-cushion', 'cushion');
   // Thin threshold: user-configurable AND persisted (Step 2 acceptance criterion).
   numCommit('pl-cushion-thin', v => {
     if (v > 0) { cushionThinPerDay = Math.max(1, v); lsSet(CUSHION_THIN_LS, String(cushionThinPerDay)); }
   });
 
   /* ---- Rate sweep (Step 3) ---- */
-  runBtn('pl-run-sweep', runSweepTool);
-  runBtn('pl-sweep-lower', () => { sweepGridCfg.minPct = Math.max(-50, sweepGridCfg.minPct - 15); runSweepTool(); });
+  runBtn('pl-run-sweep', 'sweep');
   numCommit('pl-sweep-min', v => { sweepGridCfg.minPct = Math.min(0, v); });
   numCommit('pl-sweep-max', v => { sweepGridCfg.maxPct = Math.max(0, v); });
-  numCommit('pl-sweep-step', v => { if (v > 0) sweepGridCfg.step = Math.max(0.01, v); });   // rates are cents (same floor as the finder's rate grid)
+  numCommit('pl-sweep-step', v => { if (v > 0) sweepGridCfg.step = Math.max(0.01, v); });   // rates are cents (same floor as the optimizer grid)
   numCommit('pl-sweep-noise', v => { sweepNoisePct = Math.max(0, v); });
   panel.querySelectorAll('#pl-sweep-view .seg-btn').forEach(b =>
     b.addEventListener('click', () => { sweepView = b.dataset.sview; drawSweepMap(); renderPlannerPanel(); }));
@@ -3481,29 +4762,49 @@ function wirePlannerWorkspace(panel) {
     sweepRateIdx = parseInt(rateSlider.value, 10);
     const out = el('#pl-sweep-rate-out', panel);
     if (out && sweepRun) out.innerHTML = `<b>$${sweepRun.grid.rates[sweepRateIdx].toFixed(2)}</b>`;
-    const on = el('#pl-sweep-on', panel);
-    if (on && sweepRun) on.textContent = `$${sweepRun.grid.rates[sweepRateIdx].toFixed(2)}`;
+    const ro = el('#pl-sweep-readout', panel);
+    if (ro && sweepRun) ro.innerHTML = sweepReadoutHtml(sweepRun, sweepRateIdx);
     if (sweepView === 'diff') drawSweepMap(); // live R/A/G re-diff against current
   });
   // Slider released: refresh the panel numbers for the settled rate.
   if (rateSlider) rateSlider.addEventListener('change', () => renderPlannerPanel());
-  panel.querySelectorAll('.sweep-cliff').forEach(row => {
-    const cliff = () => sweepRun && sweepRun.cliffs[parseInt(row.dataset.cliff, 10)];
-    row.addEventListener('mouseenter', () => {
-      const c = cliff();
-      if (!c) return;
-      const set = new Set(c.lostKeys.length ? c.lostKeys : (c.slipKeys || []));
-      MapView.highlightSweepCells(sweepRun.cells.filter(x => set.has(x.key)));
-    });
-    row.addEventListener('mouseleave', () => MapView.clearSweepHighlight());
+  panel.querySelectorAll('.sw-cl[data-cliff]').forEach(row => {
+    const ix = parseInt(row.dataset.cliff, 10);
+    const cliff = () => sweepRun && sweepRun.cliffs[ix];
+    const cellsOf = (c) => { const set = new Set(c.lostKeys.length ? c.lostKeys : (c.slipKeys || [])); return sweepRun.cells.filter(x => set.has(x.key)); };
+    const flash = () => { const c = cliff(); if (c) MapView.highlightSweepCells(cellsOf(c)); };
+    row.addEventListener('mouseenter', flash);
+    row.addEventListener('focus', flash);
+    row.addEventListener('mouseleave', () => { if (d0() !== row) MapView.clearSweepHighlight(); });
+    row.addEventListener('blur', () => MapView.clearSweepHighlight());
+    const act = () => {
+      const c = cliff(); if (!c) return;
+      if (sweepCliffOpen === ix) { sweepCliffOpen = null; renderPlannerPanel(); return; }
+      sweepCliffOpen = ix;
+      const cut = c.toRate <= sweepRun.grid.baseRate + 1e-9;
+      const target = cut ? c.fromRate : c.toRate;
+      const k = sweepRun.grid.rates.findIndex(v => Math.abs(v - target) < 1e-9);
+      if (k >= 0) sweepRateIdx = k;
+      const cs = cellsOf(c);
+      if (cs.length) MapView.panTo(cs.reduce((t, x) => t + x.lat, 0) / cs.length, cs.reduce((t, x) => t + x.lng, 0) / cs.length);
+      renderPlannerPanel();
+      if (sweepView === 'diff') drawSweepMap();
+      const again = el(`.sw-cl[data-cliff="${ix}"]`, panel);
+      if (again) again.focus({ preventScroll: true });
+    };
+    row.addEventListener('click', (e) => { if (e.target.closest('[data-dossier]')) return; act(); });
+    row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); act(); } });
   });
+  panel.querySelectorAll('[data-cmore]').forEach(b => b.addEventListener('click', () => {
+    sweepCliffAll[b.dataset.cmore] = !sweepCliffAll[b.dataset.cmore]; renderPlannerPanel();
+    const nb = el(`[data-cmore="${b.dataset.cmore}"]`, panel); if (nb) nb.focus({ preventScroll: true });
+  }));
 
   panel.querySelectorAll('.finder-sort').forEach(b =>
     b.addEventListener('click', () => { finderSort = b.dataset.fsort; renderPlannerPanel(); }));
-  panel.querySelectorAll('tr.clickable[data-fkey]').forEach(tr =>
-    tr.addEventListener('click', () => selectFinderSite(tr.dataset.fkey)));
+  panel.querySelectorAll('tr.clickable[data-fkey]').forEach(tr => onRow(tr, () => selectFinderSite(tr.dataset.fkey)));
   panel.querySelectorAll('tr.clickable[data-flat]').forEach(tr =>
-    tr.addEventListener('click', () => MapView.panTo(parseFloat(tr.dataset.flat), parseFloat(tr.dataset.flng))));
+    tr.addEventListener('click', () => { if (!tr.classList.contains('audit-row') || auditPinned) MapView.panTo(parseFloat(tr.dataset.flat), parseFloat(tr.dataset.flng)); }));
 
   // Competitor dossier openers (cushion threat rows, sweep cliff crossings)
   panel.querySelectorAll('[data-dossier]').forEach(n =>
@@ -3537,9 +4838,17 @@ function exportRuns() {
     note: 'Read-only run snapshots. Crew fields are summarized (ids/sizes); nothing here can be fed back into the engine.',
     zoneSim: lastZoneResult ? { ...lastZoneResult, points: undefined, threats: undefined,
       threat_list: lastZoneResult.threat_list.map((t) => ({ id: t.id, beat_pct: t.beat_pct })) } : null,
-    finder: finderRun ? { ...finderRun, spec: stripSpec(finderRun.spec),
-      results: (finderRun.results || []).map((x) => ({ site: { key: x.site.key, label: x.site.label, dist: x.site.dist },
-        head: x.head, lowShare: x.lowShare, desert: x.desert })) } : null,
+    rate: optimizerRun ? { subjectId: optimizerRun.subjectId, subjectKey: optimizerRun.subjectKey, ctx: optimizerRun.ctx, currentRate: optimizerRun.currentRate,
+      radius: optimizerRun.radius, at: optimizerRun.at, spec: stripSpec(optimizerRun.spec), samplePoints: optimizerRun.limits.n, sharePctNeeded: plannerThreshold,
+      bands: PLANNER_BANDS.map(([k]) => { const a = rateAnswer(optimizerRun, k); return { band: k, holdsTo: a.lim.rate, anyRate: a.lim.unbounded, sharePctAtCurrentRate: a.shareNow }; }),
+      byAvailability: optimizerRun.byPl.filter(p => p.limits).map(p => ({ setting: p.label, live: p.live,
+        bands: PLANNER_BANDS.map(([k]) => { const l = limitRate(p.limits, k, plannerThreshold); return { band: k, holdsTo: l.rate, anyRate: l.unbounded, sharePctAtCurrentRate: shareAtRate(p.limits, k, optimizerRun.currentRate) }; }) })) } : null,
+    bases: finderRun ? { subjectId: finderRun.subjectId, subjectKey: finderRun.subjectKey, ctx: finderRun.ctx, currentRate: finderRun.currentRate, radius: finderRun.radius,
+      band: plannerBand, sharePctNeeded: plannerThreshold, spec: stripSpec(finderRun.spec),
+      results: finderRows(finderRun, null).map((x) => ({ site: { key: x.site.key, label: x.site.label, dist: x.site.dist }, current: x.isCur,
+        holdsTo: x.lim.rate, anyRate: x.lim.unbounded, sharePctAtCurrentRate: x.share, differenceFromCurrent: x.diff, desert: x.desert })) } : null,
+    companyRates: coRatesRun ? { company: coRatesRun.company, ctx: coRatesRun.ctx, radius: coRatesRun.radius, band: plannerBand, sharePctNeeded: plannerThreshold,
+      rows: coRatesRows(coRatesRun).map((x) => ({ id: x.crew.id, rate: x.crew.rate, holdsTo: x.lim.rate, anyRate: x.lim.unbounded, sharePctAtCurrentRate: x.share, room: isFinite(x.room ?? NaN) ? x.room : null })) } : null,
     redundancy: redundRun ? { ...redundRun, spec: stripSpec(redundRun.spec), mates: redundRun.mates.map((c) => c.id) } : null,
     companyAudit: auditRun ? { ...auditRun, spec: stripSpec(auditRun.spec), scope: auditRun.scope.map((c) => c.id),
       rows: (auditRun.rows || []).map((r) => ({ id: r.crew.id, rate: r.crew.rate, fold: r.fold })) } : null,
@@ -3552,9 +4861,6 @@ function exportRuns() {
       subject: { id: sweepRun.subject.id, rate: sweepRun.subject.rate, lat: sweepRun.subject.lat, lng: sweepRun.subject.lng },
       siblingIds: sweepRun.siblingIds, spec: stripSpec(sweepRun.spec),
       grid: sweepRun.grid, band: sweepRun.band, noisePct: sweepRun.noisePct,
-      // rate headroom as read on screen (the Optimizer's figure, now part of the sweep)
-      headroom: { ...sweepHeadroom(sweepRun), headroomRow: undefined, band: plannerBand, thresholdPct: plannerThreshold,
-        basis: `share of the ${sweepRun.cells.length} map cells within ${MOAT_CONFIG.maxRadius} mi` },
       steps: sweepRun.steps.map((s) => ({ rate: s.rate, score: s.score, companyScore: s.companyScore, heldCount: s.heldCount })),
       cliffs: sweepRun.cliffs.map((c) => ({ fromRate: c.fromRate, toRate: c.toRate, dScorePct: c.dScorePct,
         dCells: c.dCells, region: c.region, crossed: c.crossed })) } : null,
@@ -3598,7 +4904,7 @@ function renderDossierHtml(compId) {
   if (comp) {
     const dist = subject && subject.id !== comp.id
       ? ` · ${Math.round(haversine(subject.lat, subject.lng, comp.lat, comp.lng))} mi from ${esc(subject.id)}` : '';
-    identity = `<span class="tdot" style="background:var(--${comp.color})"></span><b>${fmtRate(comp.rate)}/hr</b> (${comp.color} tier, global #${comp.rank})
+    identity = `<span class="tdot" style="background:var(--${comp.color})"></span><b>${fmtRate(comp.rate)}/hr</b> (${comp.color} tier, rate rank ${rateRankText(comp)})
       · ${esc(comp.company)} · ${esc(comp.hucc)}${dist}`;
   } else {
     identity = `Not in the active ${YEARS[STATE.year].label} field (year switched or crew exited).`;
@@ -3619,17 +4925,17 @@ function renderDossierHtml(compId) {
   }
 
   // Cushion (cushionRun.summary.threats — best-external tally over held cells)
-  let cush = 'No external-threat cushion run in memory — run one in the Planner.';
+  let cush = 'No cost gap worked out yet: open “How does it compare with other companies?” in the Planner.';
   if (cushionRun && cushionRun.summary) {
     const t = cushionRun.summary.threats.find((x) => x.id === compId);
     const cctx = ` (${runCtxParts(cushionRun.ctx).join(' · ')}${cushionRun.ctx && cushionRun.ctx.year !== STATE.year ? ' — a different contract year from the one on screen' : ''})`;
     cush = t
-      ? `Best external threat in <b>${t.cells}</b> of ${cushionRun.summary.withExternal} held cells (<b>${t.pctOfHeld.toFixed(0)}%</b>) vs <b>${esc(cushionRun.subjectId)}</b>${cctx}.`
-      : `Never the best external threat in <b>${esc(cushionRun.subjectId)}</b>'s held cells${cctx}.`;
+      ? `Cheapest other-company crew in <b>${t.cells}</b> of ${cushionRun.summary.withExternal} held cells (<b>${t.pctOfHeld.toFixed(0)}%</b>) vs <b>${esc(cushionRun.subjectId)}</b>${cctx}.`
+      : `Never the cheapest other-company crew in <b>${esc(cushionRun.subjectId)}</b>'s held cells${cctx}.`;
   }
 
   // Sweep (sweepRun.cliffs[].crossed — competitors crossed per rate step)
-  let sweep = 'No rate sweep in memory — run one in the Planner.';
+  let sweep = 'No rate map worked out yet: open the Map view of the rate question in the Planner.';
   if (sweepRun && sweepRun.cliffs) {
     const hits = [];
     for (const c of sweepRun.cliffs) {
@@ -3681,7 +4987,7 @@ function renderDossierHtml(compId) {
     <div class="panel-body">
       <div class="dossier-block"><div class="db-title">Identity</div><div class="hint" style="color:var(--text-muted)">${identity}</div></div>
       ${block('Radius sim · beat share', sim)}
-      ${block('Cushion · best-external tally', cush)}
+      ${block('Cost gap · cheapest-rival tally', cush)}
       ${block('Rate sweep · crossings', sweep)}
       ${tie}
       ${comp ? '<div class="btn-row"><button id="dossier-select" class="btn btn-sm">Select this crew</button></div>' : ''}
@@ -3722,7 +5028,7 @@ let desertDotsGray = lsGet(DESERT_DOTS_LS) === 'gray';
    alert feeds), but it still shares the map's shape layer with the analysis overlays: its
    polygons and their cells would lie on top of each other and fight for clicks. So turning
    one on turns the other off — and this says so instead of letting it vanish silently. */
-const OVERLAY_NAME = { zones: 'Zones', moat: 'Moat', coverage: 'Coverage', desert: 'Rate desert' };
+const OVERLAY_NAME = { zones: 'Zones', moat: 'Crew coverage', coverage: 'Coverage', desert: 'Local rates' };
 function noteZonesSwap(next) {
   const was = STATE.activeOverlay;
   if (!was || was === next || (was !== 'zones' && next !== 'zones')) return;
@@ -3737,6 +5043,7 @@ function clearActiveOverlay() {
   hideProgress(); // a cancelled job's onDone never fires, so clear the chip here
   STATE.activeOverlay = null;
   $('legend').hidden = true;
+  if (was === 'desert') { MapView.clearDesertRange(); renderDesertBar(); }
   updateOverlayButtons();
   // IMSR-LIVE (removable): the PL legend is only valid while the GACC zones view is
   // on. toggleZones hides it when zones are toggled OFF directly, but switching to
@@ -3755,7 +5062,7 @@ function clearActiveOverlay() {
 
 function toggleMoat() {
   if (!STATE.selectedCrew) {
-    toast('Moat needs a crew: click a dot on the map or a row in the crew list first, then press Moat (M).', { key: 'moat-needs-crew' });
+    toast('Crew coverage needs a crew: click a dot on the map or a row in the crew list first, then press Crew coverage (M).', { key: 'moat-needs-crew' });
     return;
   }
   if (STATE.activeOverlay === 'moat') { clearActiveOverlay(); refreshDetailButtons(); return; }
@@ -3773,10 +5080,11 @@ function startMoat({ focus = false } = {}) {
   // The legend (with its Pin / Diff buttons) describes the PREVIOUS run until this one
   // finishes; hide it meanwhile so a mid-compute click can't pin old cells under the new label.
   $('legend').hidden = true;
-  showProgress('Computing moat…');
+  if (coPosJob) cancelCompanyPosition();   // one job owns the progress chip
+  showProgress('Computing crew coverage…');
   MapView.showMoat(STATE.selectedCrew, DATA.crews, STATE.plKey, {
     focus,
-    onProgress: (d, t) => setProgress(`Computing moat… ${t ? Math.round(d / t * 100) : 100}%`),
+    onProgress: (d, t) => setProgress(`Computing crew coverage… ${t ? Math.round(d / t * 100) : 100}%`),
     onDone: () => { hideProgress(); showMoatLegend(); },
   });
 }
@@ -3843,12 +5151,13 @@ function showMoatLegend() {
   const score = run && run.cells ? moatAreaScore(run.cells) : null;
   $('legend').hidden = false;
   $('legend').innerHTML = `
-    <div class="legend-title">Competitive reach · rank-band fade</div>
+    <div class="legend-title">Crew coverage${run && run.crewId ? ` · ${esc(run.crewId)}` : ''}: where it ranks</div>
+    ${run && run.cells && !run.cells.some(c => c.rank <= MOAT_CONFIG.bandOuter) ? `<div class="empty-state">${esc(run.crewId)} ranks in the top ${MOAT_CONFIG.bandOuter} nowhere within ${MOAT_CONFIG.maxRadius} mi under the current availability assumption, so the whole area shows as weak. The Rate question in the Planner shows the rate at which that changes.</div>` : ''}
     <div class="legend-grad" style="background:linear-gradient(90deg,rgb(220,38,38),rgb(249,115,22),rgb(234,179,8),rgb(132,204,22),rgb(16,185,129))"></div>
     <div class="legend-grad-labels"><span>rank 40+</span><span>top-20 edge</span><span>top-10 ✓</span></div>
     <div class="hint" style="margin-top:5px">Color = <b>rank strength</b>, not price: full at top-10, marginal to top-20, fading to zero by rank 40. Hover any cell for exact rank &amp; cheapest competitor.</div>
-    ${score != null ? `<div class="hint" style="margin-top:4px">Footprint score <b>${score.toFixed(1)}</b> · area-basis (Σ rank-strength over ${run.cells.length} cells) — not dollars.</div>` : ''}
-    ${ctxStamp(...liveCtxParts(), '350 mi lattice · 0.4° cells', 'availability: global thinning', 'markers: neutral')}
+    ${score != null ? `<div class="hint" style="margin-top:4px" title="Sum over the ${run.cells.length} cells of rank strength (1.0 at #1, fading to 0 by #40). Use it to compare runs; it is not a count of cells or dollars.">Area index <b>${score.toFixed(1)}</b> (relative; for comparing runs)</div>` : ''}
+    ${ctxStamp(...liveCtxParts(), `${MOAT_CONFIG.maxRadius} mi around the base · cells about 27 mi`, 'crew dots: gray')}
     ${moatPinControlsHtml()}`;
   wireMoatLegendActions();
 }
@@ -3856,12 +5165,12 @@ function showMoatLegend() {
 function showMoatDiffLegend(run, stats) {
   $('legend').hidden = false;
   $('legend').innerHTML = `
-    <div class="legend-title">Moat diff · pinned vs current</div>
+    <div class="legend-title">Crew coverage · change vs pinned run</div>
     <div class="legend-grad" style="background:linear-gradient(90deg,rgb(234,88,12),rgb(148,163,184),rgb(14,165,233))"></div>
     <div class="legend-grad-labels"><span>worse now</span><span>unchanged</span><span>better now</span></div>
-    <div class="hint" style="margin-top:5px">Cell color = <b>rank change</b> vs the pin (blue/orange lane — deliberately not the moat palette). ${stats.shared} shared cells · ${stats.onlyPin + stats.onlyCur} outside the overlap.</div>
+    <div class="hint" style="margin-top:5px">Cell color = <b>rank change</b> vs the pin (blue/orange lane — deliberately not the coverage palette). ${stats.shared} shared cells · ${stats.onlyPin + stats.onlyCur} outside the overlap.</div>
     <div class="hint" style="margin-top:3px">Pin: <b>${esc(moatPin.label)}</b><br>Now: <b>${esc(moatMetaLabel({ year: STATE.year, plKey: STATE.plKey, plSlider: STATE.plSlider, thin: sitrepStamp(), crewId: run.crewId }))}</b></div>
-    <div class="legend-actions"><button id="moat-live" class="btn btn-sm">Back to live moat</button>
+    <div class="legend-actions"><button id="moat-live" class="btn btn-sm">Back to current</button>
       <button id="moat-unpin" class="btn btn-sm">Unpin</button></div>`;
   wireMoatLegendActions();
 }
@@ -3878,38 +5187,95 @@ function toggleDesert() {
 }
 function startDesert() {
   if (effectiveKeepFraction(STATE.plKey) >= 1.0) {
-    showToastLegend('Rate desert is most meaningful at PL3+ (or a heavier filter) when cheap crews are already deployed.');
+    showToastLegend('Local rates changes most under an availability scenario (PL3+), when the cheapest crews are assumed busy.');
   }
-  showProgress('Computing rate desert…');
+  if (coPosJob) cancelCompanyPosition();   // one job owns the progress chip
+  showProgress('Computing local rates…');
   MapView.showDesert(DATA.crews, STATE.plKey, {
-    onProgress: (d, t) => setProgress(`Computing rate desert… ${t ? Math.round(d / t * 100) : 100}%`),
+    onProgress: (d, t) => setProgress(`Computing local rates… ${t ? Math.round(d / t * 100) : 100}%`),
     onDone: () => { hideProgress(); showDesertLegend(); },
   });
 }
 function showDesertLegend() {
+  // Third pass: the legend keeps its top section; everything else moved to the bar below.
   $('legend').hidden = false;
   $('legend').innerHTML = `
     <div class="legend-title">Avg rate of cheapest ${DESERT_CONFIG.topN} available</div>
     <div class="legend-grad" style="background:linear-gradient(90deg,#14b8a6,#f59e0b,#ea580c)"></div>
-    <div class="legend-grad-labels"><span>$${DESERT_CONFIG.lowRate} cheap field</span><span>$${DESERT_CONFIG.highRate}+ desert</span></div>
-    <div class="hint" style="margin-top:5px">Color = <b>an amount</b> (the surviving market's price level), not a verdict — a "desert" is bad for buyers but an opening for premium entry. Hover for avg / low / high.</div>
-    <div class="hint" style="margin-top:3px">Note: this view thins <b>point-locally</b> (cheapest AT each point taken) — a different availability lens than the moat/rankings, which thin globally.</div>
-    <div class="legend-dots"><span>Crew dots</span>
-      <div class="seg seg-sm" id="desert-dots" role="group" aria-label="Crew dot colours over the rate desert">
+    <div class="legend-grad-labels"><span>$${DESERT_CONFIG.lowRate} cheap field</span><span>$${DESERT_CONFIG.highRate}+ expensive</span></div>`;
+  renderDesertBar();
+}
+/* Local rates bar (third pass): the cells now on the map as a histogram, each bar in the map's
+   own colour for its rate, the colour scale's ends marked, so the reader sees how much of the
+   map sits at each rate (at PL none nearly every cell is below $58, i.e. the same teal). Hover
+   or focus a bar to outline its cells on the map. The crew-dot switch and the notes that used
+   to fill the legend are kept here in one line and behind an info dot. */
+function placeDesertBar() {
+  const bar = $('desert-bar');
+  if (!bar || bar.hidden) return;
+  if (!window.matchMedia('(max-width: 760px)').matches) { bar.style.bottom = ''; return; }
+  const lg = $('legend');
+  const top = lg && !lg.hidden ? lg.getBoundingClientRect().top : 0;
+  const host = bar.offsetParent ? bar.offsetParent.getBoundingClientRect() : { bottom: window.innerHeight };
+  bar.style.bottom = top > 0 ? `${Math.max(26, Math.round(host.bottom - top + 8))}px` : '';
+}
+window.addEventListener('resize', () => placeDesertBar());
+function renderDesertBar() {
+  const bar = $('desert-bar');
+  const cells = MapView.desertCells();
+  if (STATE.activeOverlay !== 'desert' || !cells || !cells.length) { bar.hidden = true; bar.innerHTML = ''; return; }
+  const v = cells.map(c => c.avg).sort((a, b) => a - b);
+  const q = (p) => v[Math.min(v.length - 1, Math.max(0, Math.floor(p * (v.length - 1))))];
+  const step = 0.5;
+  let lo = Math.floor(Math.min(q(0.01), DESERT_CONFIG.lowRate - 1) / step) * step;
+  let hi = Math.ceil(Math.max(q(0.99), DESERT_CONFIG.highRate + 1) / step) * step;
+  const nb = Math.round((hi - lo) / step);
+  const counts = new Array(nb).fill(0);
+  for (const x of v) counts[Math.min(nb - 1, Math.max(0, Math.floor((x - lo) / step)))]++;
+  const max = Math.max(...counts);
+  const med = q(0.5);
+  const under = v.filter(x => x <= DESERT_CONFIG.lowRate).length, over = v.filter(x => x >= DESERT_CONFIG.highRate).length;
+  const pct = (n) => Math.round(n / v.length * 100);
+  const xOf = (r) => ((r - lo) / (hi - lo) * 100).toFixed(2);
+  // axis labels: the colour scale's two ends always; the range ends only where they do not collide
+  const axis = [[DESERT_CONFIG.lowRate, `$${DESERT_CONFIG.lowRate}`], [DESERT_CONFIG.highRate, `$${DESERT_CONFIG.highRate}`]];
+  const far = (r) => axis.every(([x]) => Math.abs(x - r) / (hi - lo) > 0.18);
+  if (far(lo)) axis.unshift([lo, `$${lo.toFixed(0)}`]);
+  if (far(hi)) axis.push([hi, `$${hi.toFixed(0)}+`]);
+  const bars = counts.map((n, i) => {
+    const a = lo + i * step, z = a + step;
+    const label = i === 0 ? `$${z.toFixed(2)} or less` : i === nb - 1 ? `$${a.toFixed(2)} or more` : `$${a.toFixed(2)}–$${(z - 0.01).toFixed(2)}`;
+    return `<button type="button" class="db-bin" data-lo="${i === 0 ? -1e9 : a}" data-hi="${i === nb - 1 ? 1e9 : z}" style="height:${n ? Math.max(6, n / max * 100) : 0}%;background:${MapView.desertColor(a + step / 2)}" aria-label="${label}: ${n} cell${n === 1 ? '' : 's'}" title="${label}: ${n} cell${n === 1 ? '' : 's'}"></button>`;
+  }).join('');
+  const notes = `Colour is <b>an amount</b>: the average rate of the ${DESERT_CONFIG.topN} cheapest crews left available near each point (${DESERT_CONFIG.samplesPerCell} sample points per ~70 mi cell). It describes the field; it is not a recommendation. Hover a map cell for its average, low and high.<br><br>This view takes the cheapest crews out <b>at each point</b>; rankings elsewhere take them out across the whole field, so the two can differ.<br><br>The colour runs from $${DESERT_CONFIG.lowRate} (teal) to $${DESERT_CONFIG.highRate} (orange); cells outside that range share the end colour. The bars here show how many cells sit at each rate, so a map that looks all one colour can still be read.<br><br>${desertDotsGray ? 'Crew dots are gray: home bases only.' : 'A crew dot is <b>one crew’s own rate</b> (tier colours); the surface is the going rate around it once the cheapest crews are taken.'}<br><br>${ctxStamp(...liveCtxParts(), 'CONUS · 1.0° cells × ' + DESERT_CONFIG.samplesPerCell + ' samples', 'availability: point-local thinning', desertDotsGray ? 'crew dots: gray' : 'crew dots: rate tier')}`;
+  bar.innerHTML = `
+    <div class="db-head"><b>Local rates</b> <span class="hint">· ${v.length} cells · median ${fmtRate(med)}</span>${infoDot('Local rates', notes)}</div>
+    <div class="db-plot" role="group" aria-label="Number of map cells at each local rate">
+      <div class="db-bars">${bars}</div>
+      <i class="db-mark" style="left:${xOf(DESERT_CONFIG.lowRate)}%" title="$${DESERT_CONFIG.lowRate}: the colour scale's teal end"></i>
+      <i class="db-mark" style="left:${xOf(DESERT_CONFIG.highRate)}%" title="$${DESERT_CONFIG.highRate}: the colour scale's orange end"></i>
+      <i class="db-med" style="left:${xOf(med)}%" title="Median ${fmtRate(med)}"></i>
+    </div>
+    <div class="db-axis">${axis.map(([r, t]) => `<span style="left:${xOf(r)}%">${t}</span>`).join('')}</div>
+    <div class="db-sum">${pct(under)}% of cells at $${DESERT_CONFIG.lowRate} or less · ${pct(over)}% at $${DESERT_CONFIG.highRate} or more${effectiveKeepFraction(STATE.plKey) >= 1.0 ? ' · every crew counted available (no PL)' : ''}</div>
+    <div class="db-foot"><span class="hint">Crew dots</span>
+      <div class="seg seg-sm" id="desert-dots" role="group" aria-label="Crew dot colours over local rates">
         <button class="seg-btn${desertDotsGray ? '' : ' active'}" data-dd="tier">Rate tier</button>
         <button class="seg-btn${desertDotsGray ? ' active' : ''}" data-dd="gray">Gray</button>
-      </div></div>
-    ${desertDotsGray
-      ? '<div class="hint" style="margin-top:5px">Dots are gray: home bases only, no rate shown.</div>'
-      : `<div class="legend-tierkey">${['green', 'yellow', 'orange', 'red'].map(t => `<span><span class="ldot ${t}"></span>${TIERS[t].range}</span>`).join('')}</div>
-         <div class="hint" style="margin-top:4px">A dot is <b>one crew’s own rate</b>; the surface is the going rate around it once the cheapest crews are taken.</div>`}
-    ${ctxStamp(...liveCtxParts(), 'CONUS · 1.0° cells × ' + DESERT_CONFIG.samplesPerCell + ' samples', 'availability: point-local thinning', desertDotsGray ? 'crew dots: gray' : 'crew dots: rate tier')}
-    ${effectiveKeepFraction(STATE.plKey) >= 1.0 ? '<div class="hint" style="margin-top:5px">Raise PL to PL3+ (or push the filter heavier) to reveal structure.</div>' : ''}`;
-  $('legend').querySelectorAll('#desert-dots .seg-btn').forEach(b => b.addEventListener('click', () => {
+      </div></div>`;
+  bar.hidden = false;
+  placeDesertBar();
+  bar.querySelectorAll('.db-bin').forEach(b => {
+    const on = () => MapView.highlightDesertRange(parseFloat(b.dataset.lo), parseFloat(b.dataset.hi));
+    b.addEventListener('mouseenter', on); b.addEventListener('focus', on);
+    b.addEventListener('mouseleave', () => { if (document.activeElement !== b) MapView.clearDesertRange(); });
+    b.addEventListener('blur', () => MapView.clearDesertRange());
+  });
+  bar.querySelectorAll('#desert-dots .seg-btn').forEach(b => b.addEventListener('click', () => {
     desertDotsGray = b.dataset.dd === 'gray';
     lsSet(DESERT_DOTS_LS, desertDotsGray ? 'gray' : 'tier');
     syncMarkerNeutral();
-    showDesertLegend();
+    renderDesertBar();
   }));
 }
 function showToastLegend(msg) {
@@ -3956,6 +5322,11 @@ function toggleCoverage() {
 
 function renderCoveragePanel() {
   const panel = $('coverage-panel');
+  const prevBody = el('.panel-body', panel);
+  const prevScroll = prevBody ? prevBody.scrollTop : 0;
+  const prevLists = [...panel.querySelectorAll('.cov-crewlist')].map(n => n.scrollTop);
+  const ae = document.activeElement;
+  const focusSel = ae && panel.contains(ae) ? (ae.id ? '#' + ae.id : ae.dataset.vis ? `.cov-vis[data-vis="${ae.dataset.vis}"]` : ae.dataset.tier ? `.cov-tier[data-tier="${ae.dataset.tier}"]` : null) : null;
   const companies = companyList();
   const A = coverageCompanyA, B = coverageCompanyB;
   const active = coverageCompanies();
@@ -4009,6 +5380,8 @@ function renderCoveragePanel() {
           <option value="">— Company B (optional) —</option>
           ${optionsFor(B, A)}
         </select>
+        ${!A && !B && homeCompanyName() ? `<button id="cov-home" class="btn btn-primary full" style="margin-top:8px">Map ${esc(plainCompany(homeCompanyName()))} (home company)</button>
+        <div class="hint" style="margin-top:4px">Or pick any company above; add a second to compare who holds which ground.</div>` : ''}
         ${duo ? `<div class="cov-duo-key">
           <span><span class="cov-legend-swatch" style="background:${rgbCss(MOAT_CONFIG.duoColors.a)}"></span>${esc(A)} only</span>
           <span><span class="cov-legend-swatch" style="background:${rgbCss(MOAT_CONFIG.duoColors.b)}"></span>${esc(B)} only</span>
@@ -4019,7 +5392,7 @@ function renderCoveragePanel() {
         <label class="cov-crew" style="cursor:pointer">
           <input type="checkbox" id="cov-hypo"${coverageIncludeHypo ? ' checked' : ''}>
           <span class="tdot" style="background:var(--violet)"></span>
-          <span class="cov-crew-id" style="color:var(--violet)">Include hypothetical DDL</span>
+          <span class="cov-crew-id" style="color:var(--violet)">Include the test crew</span>
           <span class="rate-badge ${STATE.hypoCrew.color}">${fmtRate(STATE.hypoCrew.rate)}</span>
         </label>
         ${duo && coverageIncludeHypo ? `
@@ -4029,19 +5402,19 @@ function renderCoveragePanel() {
           <button class="btn btn-sm cov-hgrp${coverageHypoGroup === 'B' ? ' active' : ''}" data-hgrp="B">B · ${esc(B)}</button>
         </div>` : ''}
         <div class="btn-row" style="margin-top:6px">
-          <button id="cov-hypo-edit" class="btn btn-sm" title="Open the Hypothetical DDL panel: change its rate, move or remove it">Edit hypothetical…</button>
-          <button id="cov-hypo-planner" class="btn btn-sm" title="Open the Planner with the hypothetical as its subject">Price or place it in the Planner</button>
+          <button id="cov-hypo-edit" class="btn btn-sm" title="Open the Test crew panel: change its rate, move or remove it">Edit test crew…</button>
+          <button id="cov-hypo-planner" class="btn btn-sm" title="Open the Planner with the test crew as its subject">Test it in the Planner</button>
         </div>`
         : STATE.mode === 'hypo_placing' ? `
         <button id="cov-add-hypo" class="btn full active" data-toggle><span style="color:var(--violet)">⚲</span>&nbsp; Click the map to place it… (Esc cancels)</button>
-        <div class="hint" style="margin-top:6px">It joins this coverage as soon as the pin lands. Default $${hypoDraftRate.toFixed(2)}/hr; change it afterwards with <b>Edit hypothetical…</b></div>`
+        <div class="hint" style="margin-top:6px">It joins this coverage as soon as the pin lands. Default $${hypoDraftRate.toFixed(2)}/hr; change it afterwards with <b>Edit test crew…</b></div>`
         : `
-        <button id="cov-add-hypo" class="btn full"><span style="color:var(--violet)">⚲</span>&nbsp; Add hypothetical crew</button>
+        <button id="cov-add-hypo" class="btn full"><span style="color:var(--violet)">⚲</span>&nbsp; Add a test crew</button>
         <div class="hint" style="margin-top:6px">Drops a what-if crew — your next map click places it, and you stay in this panel. Default $${hypoDraftRate.toFixed(2)}/hr.</div>`}
       </div>
       ${active.length ? `
       <div class="section">
-        <div class="section-title"><span><span class="accent">$</span> Price tiers${duo ? ' · both companies' : ''}</span>
+        <div class="section-title"><span><span class="accent">$</span> Price tiers${duo ? ' · both companies' : ''} <span class="filter-hint">ticked / crews</span></span>
           <button id="cov-all" class="btn btn-sm">${pool.length && selN === pool.length ? 'Clear all' : 'Select all'}</button></div>
         <div class="cov-tiers">
           ${COVERAGE_TIERS.map(t => coverageTierChip(t, tierCounts[t], pool)).join('')}
@@ -4054,10 +5427,11 @@ function renderCoveragePanel() {
       </div>
       <div class="section">
         <div class="section-title"><span>Map dots</span></div>
-        <div class="cov-vismode">
-          <button class="btn btn-sm cov-vis${!coverageShowOnlyAnalyzed ? ' active' : ''}" data-vis="all">Show all crews</button>
-          <button class="btn btn-sm cov-vis${coverageShowOnlyAnalyzed ? ' active' : ''}" data-vis="analyzed">Show only analyzed crews</button>
+        <div class="cov-vismode" role="group" aria-label="Which crew dots the map shows">
+          <button class="btn btn-sm cov-vis${!coverageShowOnlyAnalyzed ? ' active' : ''}" data-vis="all"${STATE.compareYear ? ' disabled' : ''}>All crews</button>
+          <button class="btn btn-sm cov-vis${coverageShowOnlyAnalyzed ? ' active' : ''}" data-vis="analyzed"${STATE.compareYear ? ' disabled' : ''}>Only analyzed crews</button>
         </div>
+        <div class="hint" id="cov-vis-note" style="margin-top:5px">${coverageVisNote()}</div>
       </div>
       <div class="section">
         <button id="cov-open-planner" class="btn full"${selN >= 2 ? '' : ' disabled'}><span class="accent"><svg class="i i-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg></span>&nbsp; Company overlap audit in Planner</button>
@@ -4065,12 +5439,17 @@ function renderCoveragePanel() {
       </div>` : '<div class="hint" style="margin-top:4px">Then include crews by price tier or individually. Add a Company B to color where only one company is competitive.</div>'}
     </div>`;
   panel.hidden = false; dockNote(panel.id);
+  const body = el('.panel-body', panel);
+  if (body && prevScroll) body.scrollTop = prevScroll;
+  panel.querySelectorAll('.cov-crewlist').forEach((n, i) => { if (prevLists[i]) n.scrollTop = prevLists[i]; });
+  if (focusSel) { const f = el(focusSel, panel); if (f) f.focus({ preventScroll: true }); }
   wireMinimize(panel);
 
   el('[data-pc]', panel).addEventListener('click', () => clearActiveOverlay());
   $('cov-company-a').addEventListener('change', e => onCoverageCompany('A', e.target.value));
+  if ($('cov-home')) $('cov-home').addEventListener('click', () => onCoverageCompany('A', homeCompanyName()));
   $('cov-company-b').addEventListener('change', e => onCoverageCompany('B', e.target.value));
-  if ($('cov-open-planner')) $('cov-open-planner').addEventListener('click', () => { plannerTool = 'redund'; redundMode = 'audit'; openPlanner(); });
+  if ($('cov-open-planner')) $('cov-open-planner').addEventListener('click', () => { plannerTool = 'redund'; plannerFocus = 'company'; plannerCoTool = 'audit'; plannerAuditCompany = coverageCompanyA || null; openPlanner(); });
   if ($('cov-hypo')) $('cov-hypo').addEventListener('change', e => {
     coverageIncludeHypo = e.target.checked;
     renderCoveragePanel(); // show/hide the A/B group toggle
@@ -4122,12 +5501,16 @@ function renderCoveragePanel() {
 
 function coverageTierChip(tier, count, crews) {
   const inTier = crews.filter(c => tierForRank(c.rate) === tier);
-  const allOn = inTier.length > 0 && inTier.every(c => coverageSelectedIds.has(c.id));
-  const someOn = inTier.some(c => coverageSelectedIds.has(c.id));
-  const state = allOn ? 'on' : someOn ? 'some' : 'off';
-  return `<button class="cov-tier chip chip-${tier}" data-tier="${tier}" data-state="${state}"${count === 0 ? ' disabled' : ''}>
+  const on = inTier.filter(c => coverageSelectedIds.has(c.id)).length;
+  const allOn = inTier.length > 0 && on === inTier.length;
+  const state = allOn ? 'on' : on ? 'some' : 'off';
+  // Third pass: the number is "ticked / in this tier", the state is drawn (filled / outlined /
+  // half) and spoken (aria-pressed), and an empty tier looks different from an unticked one.
+  const t = TIERS[tier];
+  const title = count === 0 ? `${t.name} tier (${t.label}): no crews` : `${t.name} tier (${t.label}): ${on} of ${count} ticked · click to ${allOn ? 'untick' : 'tick'} all ${count}`;
+  return `<button class="cov-tier chip chip-${tier}" data-tier="${tier}" data-state="${count === 0 ? 'empty' : state}" aria-pressed="${allOn ? 'true' : on ? 'mixed' : 'false'}" title="${esc(title)}"${count === 0 ? ' disabled' : ''}>
     <span class="chip-dot"></span>
-    <span class="chip-body"><span class="chip-n">${count}</span><span class="chip-range">${TIERS[tier].range}</span></span>
+    <span class="chip-body"><span class="chip-n">${count === 0 ? '0' : `${on}<span class="cov-tier-of">/${count}</span>`}</span><span class="chip-range">${t.range}</span></span>
   </button>`;
 }
 
@@ -4216,8 +5599,19 @@ function toggleCoverageTier(tier) {
 function setCoverageVisMode(onlyAnalyzed) {
   if (coverageShowOnlyAnalyzed === onlyAnalyzed) return;
   coverageShowOnlyAnalyzed = onlyAnalyzed;
-  renderCoveragePanel();
+  // Third pass: update the two buttons in place. Rebuilding the whole panel here reset its
+  // scroll to the top, so the switch jumped out of view on every click and looked dead.
+  const panel = $('coverage-panel');
+  panel.querySelectorAll('.cov-vis').forEach(b => { const on = (b.dataset.vis === 'analyzed') === onlyAnalyzed; b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); });
+  if ($('cov-vis-note')) $('cov-vis-note').innerHTML = coverageVisNote();
   applyFiltersAndRender();
+}
+function coverageVisNote() {
+  if (STATE.compareYear) return 'Compare mode draws its own dots, so this switch has no effect until Compare is closed.';
+  if (!coverageShowOnlyAnalyzed) return 'Every crew dot is on the map.';
+  const n = coverageAnalyzedIds().size;
+  if (!n) return 'No crews are ticked, so no company dots are shown. Tick crews above, or show all crews.';
+  return `Only the ${n} crew${n === 1 ? '' : 's'} in this analysis${STATE.selectedCrew && !STATE.selectedCrew.hypo && !coverageAnalyzedIds().has(STATE.selectedCrew.id) ? ', plus the crew you have open' : ''}.`;
 }
 
 /* Light header update on per-crew toggles (avoids rebuilding the scrolled list).
@@ -4231,6 +5625,13 @@ function refreshCoverageHeader() {
   const sub = el('.panel-sub', panel);
   if (sub) sub.textContent = `${active.join(' vs ')} · ${selN}/${pool.length} crews`;
   if ($('cov-selected')) $('cov-selected').textContent = `${selN} selected`;
+  const tiersBox = el('.cov-tiers', panel);
+  if (tiersBox) {
+    const tc = { green: 0, yellow: 0, orange: 0, red: 0 };
+    for (const c of pool) tc[tierForRank(c.rate)]++;
+    tiersBox.innerHTML = COVERAGE_TIERS.map(t => coverageTierChip(t, tc[t], pool)).join('');
+    tiersBox.querySelectorAll('.cov-tier').forEach(ch => ch.addEventListener('click', () => toggleCoverageTier(ch.dataset.tier)));
+  }
   if ($('cov-all')) $('cov-all').textContent = pool.length && selN === pool.length ? 'Clear all' : 'Select all';
   if ($('cov-open-planner')) $('cov-open-planner').disabled = selN < 2;
   panel.querySelectorAll('.cov-tier').forEach(ch => {
@@ -4259,6 +5660,7 @@ function startCoverage({ fit = false } = {}) {
   if (hypo) crews.push(hypo); // one more analyzed crew in the moat union
   if (!crews.length) { MapView.clearOverlayCells(); MapView.cancelOverlayJob(); hideProgress(); $('legend').hidden = true; return; }
   const duo = coverageIsDuo();
+  if (coPosJob) cancelCompanyPosition();   // one job owns the progress chip
   showProgress('Computing coverage…');
   MapView.showCoverage(crews, DATA.crews, STATE.plKey, {
     onProgress: (d, t) => setProgress(`Computing coverage… ${t ? Math.round(d / t * 100) : 100}%`),
@@ -4277,11 +5679,27 @@ function showCoverageLegend(crewsOrCount, duo) {
   // Area-basis footprint score: Σ best rank-strength over the drawn union cells —
   // valuation.js's companyScore accounting folded from the coverage cache (no
   // recomputation). An area quantity, never dollars.
-  const area = crews ? MapView.coverageAreaScore(crews, STATE.plKey) : null;
-  const areaLine = area && area.cells
-    ? `<div class="hint" style="margin-top:4px">Footprint score <b>${area.total.toFixed(1)}</b> · area-basis (Σ best rank-strength over ${area.cells.toLocaleString()} cells) — not dollars · demand: uniform · competitors: static.</div>`
-    : '';
-  const stamp = ctxStamp(...liveCtxParts(), '700 mi reach · 0.4° cells', 'availability: global thinning', 'markers: neutral');
+  // 2026-11-30: counts of map cells instead of a "footprint score" (a sum of rank strengths
+  // with no unit a reader could check). Cells are equal-sized; nothing is demand-weighted.
+  const tl = crews ? MapView.coverageCellTally(crews, STATE.plKey, duo ? coverageGroupOf : null) : null;
+  const pct = (n) => tl.reach ? Math.round(n / tl.reach * 100) + '%' : '—';
+  // 2026-12-18 (JB: "interesting, but not useful in its current format ... assess visually"):
+  // the paragraph of counts is now one share bar; the exact counts sit behind the i dot.
+  const w = (n) => tl.reach ? (n / tl.reach * 100).toFixed(2) + '%' : '0%';
+  const cellNote = 'Map cells are about 27 mi across. Every cell counts the same: there is no demand weighting.';
+  const areaLine = !tl || !tl.reach ? ''
+    : duo
+      ? `<div class="cov-share">
+           <div class="cov-share-head"><span>Share of ground within reach</span>${infoDot('Coverage counts', `Map cells where each company has a crew in the top 20, out of ${tl.reach.toLocaleString()} within reach: ${esc(plainCompany(coverageCompanyA))} only ${tl.a.toLocaleString()}, ${esc(plainCompany(coverageCompanyB))} only ${tl.b.toLocaleString()}, both ${tl.both.toLocaleString()}. ${cellNote}`)}</div>
+           <div class="cov-share-bar" role="img" aria-label="${esc(plainCompany(coverageCompanyA))} only ${pct(tl.a)}, both ${pct(tl.both)}, ${esc(plainCompany(coverageCompanyB))} only ${pct(tl.b)} of the ground within reach"><i style="width:${w(tl.a)};background:${rgbCss(MOAT_CONFIG.duoColors.a)}"></i><i style="width:${w(tl.both)};background:rgb(16,185,129)"></i><i style="width:${w(tl.b)};background:${rgbCss(MOAT_CONFIG.duoColors.b)}"></i></div>
+         </div>
+         <div class="cov-tally"><div><b>${tl.a.toLocaleString()}</b><span>${esc(plainCompany(coverageCompanyA))} only · ${pct(tl.a)}</span></div><div><b>${tl.b.toLocaleString()}</b><span>${esc(plainCompany(coverageCompanyB))} only · ${pct(tl.b)}</span></div><div><b>${tl.both.toLocaleString()}</b><span>both · ${pct(tl.both)}</span></div></div>`
+      : `<div class="cov-share">
+           <div class="cov-share-head"><span>Share of ground within reach</span>${infoDot('Coverage counts', `Top 20 in <b>${tl.top20.toLocaleString()}</b> of ${tl.reach.toLocaleString()} map cells within reach (${pct(tl.top20)}); top 10 in <b>${tl.top10.toLocaleString()}</b> (${pct(tl.top10)}). ${cellNote}`)}</div>
+           <div class="cov-share-bar" role="img" aria-label="Top 10 in ${pct(tl.top10)} and top 20 in ${pct(tl.top20)} of the map cells within reach"><i style="width:${w(tl.top10)};background:rgb(16,185,129)"></i><i style="width:${w(tl.top20 - tl.top10)};background:rgb(132,204,22)"></i></div>
+           <div class="cov-share-key"><span><i style="background:rgb(16,185,129)"></i>Top 10 · <b>${pct(tl.top10)}</b></span><span><i style="background:rgb(132,204,22)"></i>Top 20 · <b>${pct(tl.top20)}</b></span><span><i class="none"></i>No top-20 crew · <b>${pct(tl.reach - tl.top20)}</b></span></div>
+         </div>`;
+  const stamp = ctxStamp(...liveCtxParts(), '700 mi reach', 'markers: neutral');
   $('legend').hidden = false;
   // Two-company: the same red→emerald rank-band moat, with one-sided cells tinted
   // toward a company hue (strength-blended via the SAME top-20 → top-10 qualifier).
@@ -4291,23 +5709,22 @@ function showCoverageLegend(crewsOrCount, duo) {
     // a faded (mostly-gradient) end → the full company hue.
     const ramp = (hue) => `linear-gradient(90deg,rgb(234,179,8),${rgbCss(hue)})`;
     $('legend').innerHTML = `
-      <div class="legend-title">Two-company moat · ${crewCount} crew${crewCount === 1 ? '' : 's'}</div>
+      <div class="legend-title">Coverage: who holds what · ${crewCount} crew${crewCount === 1 ? '' : 's'}</div>
       <div class="legend-grad" style="background:linear-gradient(90deg,rgb(220,38,38),rgb(249,115,22),rgb(234,179,8),rgb(132,204,22),rgb(16,185,129))"></div>
       <div class="legend-grad-labels"><span>no advantage</span><span>top-20</span><span>top-10 ✓</span></div>
-      <div class="hint" style="margin-top:5px">Both / neither competitive use the moat gradient above. One-sided cells tint it toward a company:</div>
+      <div class="hint" style="margin-top:5px">Where both companies or neither rank top-20, cells use the scale above. Where only one does, the cell takes that company’s colour:</div>
       <div class="legend-row" style="margin-top:4px"><span class="cov-legend-swatch" style="background:${ramp(dc.a)}"></span>${esc(coverageCompanyA)} only · soft → strong</div>
       <div class="legend-row"><span class="cov-legend-swatch" style="background:${ramp(dc.b)}"></span>${esc(coverageCompanyB)} only · soft → strong</div>
-      <div class="hint" style="margin-top:5px">Full hue only where one company is top-10 and the other has no top-20 presence; weaker edges soften toward the gradient. Hover a crew row to light up its own moat.</div>
+      <div class="hint" style="margin-top:5px">Full hue only where one company is top-10 and the other has no top-20 presence; weaker edges soften toward the scale. Hover a crew row to light up that crew’s own area.</div>
       ${areaLine}${stamp}`;
     return;
   }
   // Single company: the same red→emerald gradient as the single-crew moat.
   $('legend').innerHTML = `
-    <div class="legend-title">Company moat · best of ${crewCount} crew${crewCount === 1 ? '' : 's'}</div>
+    <div class="legend-title">Coverage: best rank of ${crewCount} crew${crewCount === 1 ? '' : 's'}</div>
     <div class="legend-grad" style="background:linear-gradient(90deg,rgb(220,38,38),rgb(249,115,22),rgb(234,179,8),rgb(132,204,22),rgb(16,185,129))"></div>
     <div class="legend-grad-labels"><span>no advantage</span><span>top-20</span><span>top-10 ✓</span></div>
-    <div class="hint" style="margin-top:5px">Each cell = the best-ranked selected crew there (the single-crew moat, unioned). Green corridors = at least one crew is competitive; red/empty = a gap. Color = <b>rank strength</b>, not price.</div>
-    <div class="hint" style="margin-top:3px">Hover a crew row to light up its own moat.</div>
+    <div class="hint" style="margin-top:5px">Best rank any selected crew reaches in each cell. Colour is <b>rank</b>, not price. Hover a crew row to light up its own area.</div>
     ${areaLine}${stamp}`;
 }
 
@@ -4681,15 +6098,24 @@ function refreshDetailButtons() {
     if (b) {
       const on = STATE.activeOverlay === 'moat';
       b.classList.toggle('active', on);
-      b.textContent = on ? 'Hide moat map' : 'Show competitive moat (350mi)';
+      b.textContent = on ? 'Hide crew coverage' : 'Show crew coverage (350 mi)';
     }
   }
 }
 
 /* progress chip */
-function showProgress(label) { $('op-label').textContent = label; $('overlay-progress').hidden = false; }
+function showProgress(label, { cancellable = true } = {}) { $('op-label').textContent = label; $('op-cancel').hidden = !cancellable; $('overlay-progress').hidden = false; }
 function setProgress(label) { $('op-label').textContent = label; $('overlay-progress').hidden = false; }
 function hideProgress() { $('overlay-progress').hidden = true; }
+/* Cancel (2026-11-30): long runs (coverage 6-8 s, possible bases ~8 s) could not be stopped.
+   Stops the job that owns the chip; nothing is half-drawn as a result. */
+function cancelProgress() {
+  if (plannerJob && !plannerJobBg) { cancelPlannerJob({ byUser: true }); renderPlannerPanel(); }
+  else if (coPosJob) cancelCompanyPosition();
+  else if (STATE.activeOverlay && STATE.activeOverlay !== 'zones') { clearActiveOverlay(); updateImsrPlLegend(); }
+  hideProgress();
+  toast('Stopped. Nothing was changed.', { key: 'op-cancel' });
+}
 
 /* ============================================================
    Zone overlay
@@ -4702,7 +6128,7 @@ async function toggleZones() {
   cancelPlannerJob();
   releasePlannerLayers();
   if (!DATA.zones || !DATA.gaccZones) {
-    showProgress('Loading dispatch zones…');
+    showProgress('Loading dispatch zones…', { cancellable: false });
     try {
       // Dispatch zones drive the "Dispatch centers" view + crew membership; the
       // pre-dissolved GACC regions (slivers/seams removed offline) drive the clean
@@ -4963,12 +6389,17 @@ function incidentArmed() { return STATE.mode === 'incident'; }
 function syncIncidentBar() {
   const active = incidentArmed() || !!STATE.incidentPin;
   const armed = incidentArmed(), pin = STATE.incidentPin;
-  $('incident-controls').hidden = !active;
+  // 2026-12-18 (JB): the card under the button only says how to place or move the pin. The
+  // filters (mob time, ring) and the pin actions sit above the ranked list they act on, and
+  // only once there is a list — see mountIncidentBox().
+  $('incident-controls').hidden = !armed;
   $('incident-controls').classList.toggle('placing', armed);
+  $('ic-box').hidden = !pin;
+  if (!pin) parkIncidentBox();
   $('app').classList.toggle('incident-active', active);
   $('btn-incident').classList.toggle('active', active);
   setIncidentBtnLabel(!active ? 'Drop Incident' : pin ? 'Clear incident' : 'Cancel');
-  $('btn-incident').title = !active ? 'Drop an incident pin and rank every available crew by NICC cost to it (I)'
+  $('btn-incident').title = !active ? 'Drop an incident pin and rank every available crew by its ranking cost to that point (I)'
     : pin ? 'Clear the incident and show all crews again (I or Esc)' : 'Cancel placing the incident (I or Esc)';
   MapView.setCrosshair(armed || STATE.mode === 'hypo_placing');
   const coords = $('ic-coords');
@@ -4988,6 +6419,18 @@ function syncIncidentBar() {
   move.textContent = armed && pin ? 'Click the map…' : 'Move pin';
   $('ic-clear').textContent = pin ? 'Clear incident' : 'Cancel';
   updateMapKeyNote();
+}
+
+/* The incident filter box (#ic-box) is ONE set of controls, wired once at start-up. The
+   ranking panel rebuilds its HTML on every render, so the box is parked back in the incident
+   card before a rebuild and mounted into the panel's slot after it. */
+function parkIncidentBox() {
+  const box = $('ic-box'), home = $('incident-controls');
+  if (box && home && box.parentNode !== home) home.appendChild(box);
+}
+function mountIncidentBox(panel) {
+  const box = $('ic-box'), slot = el('#ic-box-slot', panel);
+  if (box && slot) { slot.appendChild(box); box.hidden = !STATE.incidentPin; }
 }
 
 /* One line under the map key saying when the dots are NOT the whole field. */
@@ -5093,11 +6536,16 @@ function renderIncident({ displayOnly = false } = {}) {
   // clicking row 41 snapped the list back to the top and hid the row just selected.
   const prevWrap = el('.incident-table-wrap', panel);
   const prevTableScroll = prevWrap ? prevWrap.scrollTop : 0;
+  const homeLine = incidentHomeLine(rows, shown);
+  // Keep the filter box (and the keyboard focus inside it) across the rebuild below.
+  const boxFocus = document.activeElement && $('ic-box').contains(document.activeElement) ? document.activeElement : null;
+  parkIncidentBox();
+  const tieTitle = r => r.tied ? ` title="Exact cost tie with ${r.tied} other crew${r.tied === 1 ? '' : 's'}. The agreement settles ties by a drawing (per the research brief); # is the best place this crew could draw."` : '';
   panel.innerHTML = `
     <div class="panel-head">
       <div>
         <div class="panel-title" style="color:var(--gold-text)">◎ Incident ranking</div>
-        <div class="panel-sub">${STATE.incidentSource === 'fire' && incidentFireMeta && incidentFireMeta.name ? `<b class="fire-name">${esc(incidentFireMeta.name)}</b> · ` : ''}${YEARS[STATE.year].label} · ${rows.length} crews available · ${esc(availabilityText())}${STATE.timeFilter ? ` · ≤${STATE.timeFilter}h mob (hides rows, never re-ranks)` : ''}</div>
+        <div class="panel-sub">${STATE.incidentSource === 'fire' && incidentFireMeta && incidentFireMeta.name ? `<b class="fire-name">${esc(incidentFireMeta.name)}</b> · ` : ''}${YEARS[STATE.year].label} · ${STATE.timeFilter ? `${rows.length} crews within ${STATE.timeFilter} h` : `${rows.length} crews`} ${selectedKeptByExemption() ? `listed (${esc(STATE.selectedCrew.id)} is kept because it is selected; the assumption would otherwise set it aside)` : 'ranked'} · ${esc(availabilityText())}${STATE.timeFilter ? ` · the time limit hides rows, never re-ranks` : ''}</div>
       </div>
       <div class="panel-head-btns">
         <button class="panel-min" data-min title="Minimize">–</button>
@@ -5106,21 +6554,25 @@ function renderIncident({ displayOnly = false } = {}) {
     </div>
     <div class="panel-body" style="padding-top:8px">
       ${imsrDebug}
+      <div id="ic-box-slot" class="ic-box-slot"></div>
       <div class="btn-row" style="justify-content:space-between;align-items:center">
-        <span class="hint">${STATE.showAllIncident ? `All ${rows.length}` : `Top ${Math.min(50, rows.length)}`} by NICC cost${STATE.timeFilter ? ' · # = full-field rank (unreachable hidden)' : ''}</span>
+        <span class="hint">${STATE.showAllIncident ? `All ${rows.length}` : `Top ${Math.min(50, rows.length)}`} by ranking cost${STATE.timeFilter ? ' · # = full-field rank (unreachable hidden)' : ''}</span>
         <button id="toggle-all-incident" class="btn btn-sm">${STATE.showAllIncident ? 'Show top 50' : 'Show all crews'}</button>
       </div>
-      <div class="panel-note">Ranked by delivered NICC cost (labor + round-trip travel). The map is narrowed to the ${Math.min(INCIDENT_TOP_N, rows.length)} lowest-cost crews; click a row or a dot to open a crew.${STATE.selectedCrew ? ` <b>${esc(STATE.selectedCrew.id)}</b> is highlighted.` : ''}</div>
+      ${isUSLand(lat, lng) ? '' : `<div class="note-flag">This point is outside the US land outline the app uses (over water, or across a border). The ranking is still computed from straight-line miles.</div>`}
+      ${homeLine}
+      ${rows.length ? '' : `<div class="empty-state">${STATE.timeFilter ? `No crew can mobilize within ${STATE.timeFilter} h of this point (travel at 50 mph plus a 3 h buffer). Choose a longer limit, or No limit, above.` : 'No crew is in the field for this point under the current availability assumption.'}</div>`}
+      <details class="panel-note inc-explain"><summary>The order of the cost list, not a prediction of who gets the order.${STATE.selectedCrew ? ` <b>${esc(STATE.selectedCrew.id)}</b> is highlighted.` : ''}</summary>
+        Ranked by the agreement’s ranking cost: labor plus round-trip travel at 50 mph over straight-line miles. Dispatch also depends on availability and acceptance, which the app does not know. Equal numbers (marked “tied”) are exact cost ties. <b>Dist</b> is straight-line miles; the time under it is the model’s mobilization time (miles ÷ 50 mph + a 3 h buffer), not a reported travel time. Location: ${lat.toFixed(3)}, ${lng.toFixed(3)}. The map is narrowed to the ${Math.min(INCIDENT_TOP_N, rows.length)} lowest-cost crews; click a row or a dot to open a crew.</details>
       <div class="incident-table-wrap">
       <table class="dtable">
-        <thead><tr><th>#</th><th>Crew</th><th class="num">Dist</th><th>Company</th><th class="num">NICC</th></tr></thead>
+        <thead><tr><th>#</th><th>Crew · company</th><th class="num" title="Straight-line miles; below it, the model's mobilization time (travel at 50 mph + 3 h buffer)">Dist</th><th class="num" title="Ranking cost: labor (rate × 20 × 14 × 8) plus round-trip travel">Cost</th></tr></thead>
         <tbody>
           ${shown.map(r => `
-            <tr class="clickable ${STATE.selectedCrew && STATE.selectedCrew.id === r.crew.id ? 'me' : ''}" data-id="${r.crew.id}">
-              <td>${r.rank}</td>
-              <td><span class="tdot" style="background:var(--${r.crew.color})"></span>${esc(r.crew.id)}</td>
+            <tr class="clickable ${STATE.selectedCrew && STATE.selectedCrew.id === r.crew.id ? 'me' : ''}${isHomeCrew(r.crew) ? ' home' : ''}" data-id="${r.crew.id}">
+              <td${tieTitle(r)}>${r.rank}${r.tied ? ' ' + tieTag : ''}</td>
+              <td class="inc-crew"><span class="tdot" style="background:var(--${r.crew.color})"></span>${esc(r.crew.id)}<span class="t-company" title="${esc(r.crew.company)}">${esc(r.crew.company)}</span></td>
               <td class="num">${fmtMiles(r.dist)}<br><span class="hint">${fmtHours(r.mobHours)}</span></td>
-              <td class="t-company" title="${esc(r.crew.company)}">${esc(r.crew.company)}</td>
               <td class="num">${fmtMoney(r.cost)}</td>
             </tr>`).join('')}
         </tbody>
@@ -5129,6 +6581,8 @@ function renderIncident({ displayOnly = false } = {}) {
     </div>`;
   panel.hidden = false; dockNote(panel.id);
   wireMinimize(panel);
+  mountIncidentBox(panel);
+  if (boxFocus) boxFocus.focus({ preventScroll: true });
 
   const newWrap = el('.incident-table-wrap', panel);
   if (newWrap && prevTableScroll) newWrap.scrollTop = prevTableScroll;
@@ -5141,6 +6595,30 @@ function renderIncident({ displayOnly = false } = {}) {
   // "Show all / top 50" changes nothing the detail panel shows — don't rebuild it (that
   // wiped its rate-sensitivity results and scroll position for no reason).
   if (!displayOnly && STATE.selectedCrew && !$('detail-panel').hidden) renderDetail(STATE.selectedCrew);
+}
+
+/* One line for the home company (2026-11-30): its best crew here, or why none is listed —
+   set aside by the availability assumption, or beyond the mobilization-time limit. */
+function incidentHomeLine(rows, shown = rows) {
+  const home = homeCompanyName();
+  if (!home) return '';
+  const name = esc(plainCompany(home));
+  const mine = rows.filter(r => isHomeCrew(r.crew));
+  if (mine.length) {
+    const b = mine[0], lead = rows[0];
+    const gap = b.cost - lead.cost;
+    const gapTxt = b.rank === 1 ? ' — the lowest cost here'
+      : ` — ${fmtMoney(gap)} more than ${lead.rank === 1 ? '#1' : `the lowest listed (#${lead.rank})`}, ${esc(lead.crew.id)} (about ${fmtMoney(gap / NICC.hoursPerDay)} a day over the 8-day assignment)`;
+    return `<div class="incident-home"><span class="home-dot" aria-hidden="true"></span><span><b>${name}</b>: best here is <b>${esc(b.crew.id)}</b> at <b>#${b.rank}</b>${b.tied ? ' (tied)' : ''}${shown.includes(b) ? '' : ' (below the rows shown; Show all crews lists it)'}${gapTxt}${mine.length > 1 ? `; ${mine.length} of its crews are listed` : ''}.</span></div>`;
+  }
+  const all = DATA.crews.filter(isHomeCrew);
+  if (!all.length) return '';
+  const av = fieldAvailability(DATA.crews, effectiveKeepFraction(STATE.plKey));
+  const aside = all.filter(c => av.cutoffRate != null && c.rate < av.cutoffRate && c !== STATE.selectedCrew).length;
+  const why = aside === all.length ? `all ${all.length} of its crews are priced under ${fmtRate(av.cutoffRate)}/hr, so the availability assumption treats them as busy elsewhere`
+    : STATE.timeFilter ? `none is within the ${STATE.timeFilter}h mobilization limit${aside ? ` (${aside} more set aside by the availability assumption)` : ''}`
+    : `none is in the field${aside ? ` (${aside} set aside by the availability assumption)` : ''}`;
+  return `<div class="incident-home"><span class="home-dot" aria-hidden="true"></span><span><b>${name}</b>: no crew listed — ${why}.</span></div>`;
 }
 
 function clearIncident() {
@@ -5191,7 +6669,7 @@ function renderDdpPanel(group) {
   panel.innerHTML = `
     <div class="panel-head">
       <div>
-        <div class="panel-title">${group.length} crews · ${new Set(group.map(c => `${c.lat.toFixed(4)},${c.lng.toFixed(4)}`)).size > 1 ? 'neighbouring home bases' : 'shared DDP'}</div>
+        <div class="panel-title">${group.length} crews · ${new Set(group.map(c => `${c.lat.toFixed(4)},${c.lng.toFixed(4)}`)).size > 1 ? 'neighbouring home bases' : 'one home base'}</div>
         <div class="panel-sub">${new Set(group.map(c => `${c.lat.toFixed(4)},${c.lng.toFixed(4)}`)).size > 1
           ? 'These home bases are a few yards apart, so their dots overlap on the map.' : esc(group[0].ddl)}</div>
       </div>
@@ -5208,7 +6686,7 @@ function renderDdpPanel(group) {
             <tr>
               <td><span class="tdot" style="background:var(--${c.color})"></span>${esc(c.id)}<br><span class="hint">${esc(c.company)}</span></td>
               <td class="num">${fmtRate(c.rate)}</td>
-              <td class="num">#${c.rank}</td>
+              <td class="num">${rateRankText(c)}</td>
               <td><button class="btn btn-sm" data-id="${c.id}">View</button></td>
             </tr>`).join('')}
         </tbody>
@@ -5266,6 +6744,7 @@ function wireKeyboard() {
       if (STATE.mode === 'hypo_placing') return cancelHypoPlacement();
       if (incidentArmed() && STATE.incidentPin) { STATE.mode = 'browse'; syncIncidentBar(); return; }   // cancel "Move pin", keep the incident
       if (STATE.mode === 'incident' && !STATE.incidentPin) return clearIncident();   // cancel placing
+      if (!$('start-panel').hidden) return hideStart();
       // Esc closes what is in front: the workspace panel on show; the one used before it
       // then comes back, and the next Esc closes that.
       if (dockActive && $(dockActive) && !$(dockActive).hidden) return dockClose(dockActive);
@@ -5286,6 +6765,7 @@ function wireKeyboard() {
     if (!e.key) return;                         // synthetic keydown without a key (autofill extensions)
     switch (e.key.toLowerCase()) {
       case 'i': e.preventDefault(); toggleIncidentMode(); break;
+      case 'g': e.preventDefault(); toggleStart(); break;
       case 'h': e.preventDefault(); toggleHypoTool(); break;
       case 'p': e.preventDefault(); togglePlanner(); break;
       case '/': e.preventDefault(); if (!STATE.sidebarOpen) toggleSidebar(); $('search').focus(); break;   // never type into an off-screen box
@@ -5339,29 +6819,57 @@ function buildGlossary() {
   // injected as HTML (the existing pattern), so inline <code>/<b> are intentional.
   const term    = (t, d) => `<div class="gloss-term"><h3>${t}</h3><p>${d}</p></div>`;
   const sub     = (s)    => `<div class="gloss-sub">${s}</div>`;
-  const section = (t, n) => `<div class="gloss-section"><h2>${t}</h2>${n ? `<p>${n}</p>` : ''}</div>`;
+  const SEC_ID = { 'Quick start': 'gl-quick', 'Data sources': 'gl-sources', 'Glossary': 'gl-glossary', 'Methodology': 'gl-method' };
+  const section = (t, n) => `<div class="gloss-section"><h2${SEC_ID[t] ? ` id="${SEC_ID[t]}"` : ''}>${t}</h2>${n ? `<p>${n}</p>` : ''}</div>`;
 
   const html = [
-    `<p class="gloss-intro">This map ranks every Type&nbsp;2 (T2C) hand crew on the IROC contract for the selected contract year (<b>FY2025: 802 crews · FY2026: 880 crews</b>, switched in the <b>Contract year</b> strip at the top of the sidebar) by NICC dispatch cost, and lets you stress-test where each crew, company, or hypothetical placement is competitive. Everything keys off two facts per crew: its hourly <b>rate</b> and its home location (<b>DDP</b>). Colors and rankings describe <b>price competitiveness, not crew quality</b>. The <b>Glossary</b> defines every term and control; the <b>Methodology</b> explains how the numbers are produced and how to read them.</p>`,
+    `<p class="gloss-intro">This map ranks every Type&nbsp;2 hand crew on the national crew agreement for a contract year (<b>FY2025: 802 crews · FY2026: 880 crews</b>; switch years at the top of the sidebar). Each crew is ranked by the agreement’s <b>ranking cost</b> to a point: its hourly rate plus round-trip travel from its home base, using the formula quoted in the project’s research brief (the brief calls it the NICC cost, after the National Interagency Coordination Center; IROC, mentioned elsewhere, is the interagency ordering system). Everything rests on two facts per crew: its hourly <b>rate</b> and its <b>home base</b> (the designated dispatch point, DDP, also called the dispatch location, DDL). Colours and ranks describe <b>price position, not crew quality</b>, and a rank is <b>not a prediction of who gets an order</b>.</p>
+    <nav class="gloss-toc" aria-label="Help contents"><b>Contents:</b> <a href="#gl-quick">Quick start</a> · <a href="#gl-sources">Data sources</a> · <a href="#gl-glossary">Glossary</a> · <a href="#gl-method">Methodology</a></nav>`,
 
+    `<div class="gloss-limits">
+      <div><h3>What this can tell you</h3><ul>
+        <li>Where each crew ranks on the agreement’s cost formula (rate plus straight-line travel) at any point, in either contract year.</li>
+        <li>Which crews and companies are cheaper nearby, and by how much per day.</li>
+        <li>How a crew’s standing would move if its rate, base or the set of available crews changed.</li>
+      </ul></div>
+      <div><h3>What it cannot tell you</h3><ul>
+        <li>Who will actually get an order: dispatch also depends on availability, acceptance and resource-order details the app does not have.</li>
+        <li>What a crew should charge, or whether a site is available, affordable or allowed.</li>
+        <li>How many crews are busy right now: the availability scenarios are assumptions, not data.</li>
+        <li>Demand: every place counts the same.</li>
+      </ul></div>
+    </div>`,
     /* ===================== QUICK START ===================== */
     section('Quick start', 'The five things most sessions use.'),
     `<ol class="gloss-quick">
-      <li><b>Read the map.</b> Every dot is a crew home base, colored by hourly rate (green = cheapest tier → red = $63+). The sidebar lists the same crews; its rate chart and tier chips are the color key and a one-click filter. The <b>Contract year</b> strip above the search box picks the field; the <b>Field</b> card (top-left of the map) sets how much of the cheap field is assumed committed elsewhere (PL) and shows how many crews that leaves.</li>
-      <li><b>Find a crew.</b> Type in the search box (<kbd>/</kbd>) — crew ID, company or zone — or click a dot. The crew panel shows its rate rank and runs the competitive-radius simulation, rate what-ifs and the <b>Moat</b> overlay (<kbd>M</kbd>).</li>
-      <li><b>Rank crews for a fire.</b> <b>Drop Incident</b> (<kbd>I</kbd>), then click the map — or turn on <b>Wildfires</b> (<kbd>W</kbd>) and click a real fire. You get every available crew ordered by delivered NICC cost. Drag the pin or use <b>Move pin</b> to try another spot; <kbd>Esc</kbd> clears.</li>
-      <li><b>Look at a whole company or the whole market.</b> <b>Coverage</b> (<kbd>C</kbd>) unions a company’s crews; <b>Desert</b> (<kbd>D</kbd>) shows where only expensive crews remain; <b>Compare</b> (<kbd>X</kbd>) shows what changed FY2025 → FY2026. One analysis overlay is on at a time, and its legend appears bottom-right. The <b>Layers</b> group under them holds the reference layers — <b>Zones</b> (<kbd>Z</kbd>), <b>Wildfires</b> (<kbd>W</kbd>) and <b>Alerts</b> (<kbd>A</kbd>); each shows its own options row while it is on.</li>
-      <li><b>Test a what-if.</b> <b>Hypo DDL</b> (<kbd>H</kbd>) drops a hypothetical crew anywhere; the <b>Planner</b> (<kbd>P</kbd>) finds rate headroom, candidate sites, overlap, cushion and rate cliffs for a real crew or the hypothetical.</li>
+      <li><b>Read the map.</b> Every dot is a crew home base, colored by hourly rate (green = cheapest tier → red = $63+). The sidebar lists the same crews; its rate chart and tier chips are the color key and a one-click filter. The <b>Contract year</b> strip above the search box picks the field; the <b>Field</b> card (top-left of the map) shows the availability assumption in force — by default every crew is available — and lets you stress-test a scenario where the cheapest crews are busy elsewhere.</li>
+      <li><b>Not sure where to start?</b> The <b>Guide</b> button (<kbd>G</kbd>) lists the questions the map answers; each one opens the tool for it.</li>
+      <li><b>Find a crew.</b> Type in the search box (<kbd>/</kbd>) — crew ID, company or zone — or click a dot. The crew panel shows its rate rank and runs the competitive-radius simulation, rate what-ifs and its <b>Crew coverage</b> map (<kbd>M</kbd>).</li>
+      <li><b>Rank crews for a fire.</b> <b>Drop Incident</b> (<kbd>I</kbd>), then click the map — or turn on <b>Wildfires</b> (<kbd>W</kbd>) and click a real fire. You get every available crew ordered by the ranking cost to that point (rate plus travel). Drag the pin or use <b>Move pin</b> to try another spot; <kbd>Esc</kbd> clears.</li>
+      <li><b>Look at a whole company or the whole market.</b> <b>Coverage</b> (<kbd>C</kbd>) unions a company’s crews; <b>Local rates</b> (<kbd>D</kbd>) shows where only expensive crews remain; <b>Compare</b> (<kbd>X</kbd>) shows what changed FY2025 → FY2026. One analysis overlay is on at a time, and its legend appears bottom-right. The <b>Layers</b> group under them holds the reference layers — <b>Zones</b> (<kbd>Z</kbd>), <b>Wildfires</b> (<kbd>W</kbd>) and <b>Alerts</b> (<kbd>A</kbd>); each shows its own options row while it is on.</li>
+      <li><b>Test a what-if.</b> <b>Test crew</b> (<kbd>H</kbd>) drops a hypothetical crew anywhere; the <b>Planner</b> (<kbd>P</kbd>) shows how a crew’s standing responds to its rate, which existing bases would suit it and how much it overlaps its company — for a real crew or the test crew.</li>
     </ol>`,
+
+    section('Data sources', 'Everything is read from files in this folder; nothing is sent anywhere.'),
+    `<ul class="gloss-sources">
+      <li><b>FY2026 crews</b> (<code>crews_2026.json</code>, 880 crews): built from “2026 Type 2 Crew Rate Data.xlsx” (company, crew ID, dispatch zone, home address, rate per person-hour) by <code>tools/build_crews_from_xlsx.py</code>. Locations: geocoded addresses, or carried from FY2025 where the address matched.</li>
+      <li><b>FY2025 crews</b> (<code>crews.json</code>, 802 crews): an earlier build; its source file is not in this copy.</li>
+      <li><b>Approximate locations:</b> a few crews (FY2026: 9, FY2025: 2) could only be placed at a city centre. Their crew panel says so; distances for them can be off by several miles.</li>
+      <li><b>Cost formula and tie rule:</b> as quoted in the project’s research brief, not checked against the contract text (which is not in this copy).</li>
+      <li><b>Availability shares (PL2–PL5):</b> planning assumptions with no data source.</li>
+      <li><b>Dispatch zones and GACC regions:</b> <code>dispatch_zones.geojson</code>, <code>gacc_regions.geojson</code>.</li>
+      <li><b>IMSR (review only):</b> <code>imsr-live.json</code>, built from the NIFC daily situation report by <code>tools/imsr_build_live.py</code>. It never changes a ranking. The legend shows its report date and flags it when out of date.</li>
+      <li><b>Wildfires, weather alerts, basemaps:</b> fetched live from their public services only when you turn them on.</li>
+    </ul>`,
 
     /* ===================== GLOSSARY ===================== */
     section('Glossary'),
 
     sub('Crews, cost &amp; pricing'),
     term('NICC dispatch cost', 'The ranking metric. <code>base_cost + (rate × 20 ÷ 50) × distance × 2</code>. <code>base_cost</code> is the fixed labor cost; the second term is round-trip travel for a 20-person crew at 50&nbsp;mph over the straight-line (great-circle) air-mile distance. Lower cost = more competitive at that point. A pricier-but-closer crew can beat a cheaper-but-distant one.'),
-    term('Base cost', '<code>rate × 20 people × 14 days × 8 hrs</code> — the fixed labor cost of a dispatch, before travel. Stored per crew; depends only on rate.'),
-    term('Rate &amp; rate tier', 'A crew’s hourly rate ($/hr) sets its color by <b>fixed dollar breakpoints</b> (not by rank, count, or quality): <b>green</b> under $59.50, <b>yellow</b> $59.50–$61, <b>orange</b> $61–$63, <b>red</b> $63+. The sidebar stat chips count crews per tier; clicking a chip filters the list to that tier’s rate window.'),
-    term('Global rank', 'Each crew’s fixed position <b>1–N within its contract year</b> (N&nbsp;=&nbsp;802 in FY2025, 880 in FY2026) when that year’s field is sorted by rate ascending (rank&nbsp;1 = cheapest). Shown as “Global rank” in the detail panel and as <code>#N</code> in the crew list. Distinct from a crew’s <i>situational</i> rank at a specific point (see Moat / Incident).'),
+    term('Base cost', '<code>rate × 20 people × 14 × 8</code> — the fixed part of the ranking cost, before travel. The project’s research brief reads 14 as the hours in a shift and 8 as the days in an assignment (the contract clause itself is not in this copy). It depends only on rate. It is a ranking device, not what a crew is paid.'),
+    term('Rate &amp; rate tier', `A crew’s hourly rate ($/hr) sets its color by <b>fixed dollar breakpoints</b>, the same in both contract years (not by rank, count, or quality): ${TIER_ORDER.map(t => `<b>${TIERS[t].name.toLowerCase()}</b> ${TIERS[t].label}`).join(', ')}. The sidebar stat chips count crews per tier; clicking a chip filters the list to that tier’s rate window.`),
+    term('Rate rank', 'Each crew’s position when its contract year’s crews are sorted by hourly rate (1 = lowest; 802 crews in FY2025, 880 in FY2026). It counts price only, across the whole field: crews that charge the same rate share one rank (marked “tied”) wherever they are based, and the next rate skips past them. The crew panel says how many share the rate. Distinct from a crew’s rank <i>at a point</i>, which adds travel (see Incident ranking and Crew coverage).'),
     term('DDP / DDL', 'Designated Dispatch Point — the crew’s home lat/lng, the origin for every distance calculation. DDL is the human-readable dispatch location/address text shown in the detail panel.'),
     term('Shared DDP', 'Multiple crews based at the same coordinates. The map shows one marker (colored by the cheapest crew there); click it to open a list and pick a specific crew.'),
     term('Home company', 'The company the map is run for (Torres Contracting to start with). Its crews carry a violet ring on the map and a violet mark in the crew list and the rate chart; the card under the search box opens its company panel. A crew panel’s company name opens that company’s panel, and any company panel offers <b>Set as home</b>. The choice is remembered in this browser and never affects a ranking.'),
@@ -5370,23 +6878,23 @@ function buildGlossary() {
     term('Workspace tabs', 'Crew, company, incident, hypothetical, coverage, planner and dossier panels share one workspace next to the crew list and show <b>one at a time</b>. When two or more are open a row of tabs switches between them; <kbd>Esc</kbd> closes the one in front and brings back the one used before it. While the Planner is in front, picking another crew changes the Planner’s subject and keeps the Planner there.'),
 
     sub('Availability model'),
-    term('Preparedness Level (PL)', 'A national readiness setting that simulates competing fires drawing the cheapest crews away. Higher PL keeps a smaller fraction of the field available: <b>None</b>&nbsp;=&nbsp;100%, <b>PL2</b>≈90%, <b>PL3</b>≈70%, <b>PL4</b>≈43%, <b>PL5</b>≈18%. Thinning removes the <b>lowest-rate</b> crews first (“the cheapest are already committed”), which opens the competitive field for higher-rate crews near a fire.'),
-    term('Filter intensity', 'A slider beneath the PL presets. The preset sets the nominal kept fraction; the slider only <b>adds</b> filtering on top — left edge is nominal (no change), and dragging right keeps less of the field (down to 40% of the preset’s fraction at the far right). It feeds the same thinning every analysis uses; the readout shows the effective “% kept · nominal/heavier.”'),
-    term('Competitive field (Model D)', 'The single shared answer to “who is available to fight a fire at this point,” used by the moat, the incident table, and the competitive-radius sim so they can never disagree. Competitors are thinned globally by rate; the <b>selected crew</b> (the hypothesis) is always kept available. With no crew selected, the whole field is thinned literally.'),
+    term('Availability assumption (PL scenarios)', 'A <b>stress test</b>, not a contract rule or a forecast. The agreement ranks crews by the cost formula and works down the list until an available crew accepts; it contains no preparedness-level rule. The PL buttons let you ask “what if the cheapest crews were already busy on other fires?”: <b>None</b> keeps everyone; <b>PL2</b>–<b>PL5</b> keep about 90 / 70 / 43 / 18% of the field. Those shares are planning assumptions — no dispatch data calibrates them, and 2026 orders often went to companies whose crews sat well down the cost list. The app turns the share into a <b>rate threshold</b>: every crew priced under it is set aside, crews with the same rate are kept or set aside together, and the threshold is computed from the real field, so selecting a crew or adding a test crew never moves it. A crew you are analyzing is always kept. The Field card says how many crews are set aside and below what rate.'),
+    term('Extra tightening (was “filter intensity”)', 'A slider under the scenario buttons. Left is the scenario as it is; dragging right sets aside more of the field, down to 40% of the scenario’s share at the far right. A what-if, not data. It feeds the same threshold every view uses.'),
+    term('Competitive field', 'The one shared answer to “which crews are in the running at this point,” used by crew coverage, the incident table and the competitive-radius simulation so they cannot disagree: every crew at or above the availability threshold, plus the crew you are analyzing, which is always kept. With no crew selected, the threshold alone decides.'),
 
     sub('Selected-crew analyses (detail panel)'),
     term('Competitive radius', 'Simulates ~100 incidents on an even (sunflower) grid inside a radius (50–800&nbsp;mi, default 200) around the selected crew’s DDP. Points that fall in the ocean, Canada or Mexico are not counted — the result says how many were left out — so the shares describe the US land inside the circle. Reports <b>top-10%</b> and <b>top-20%</b> (share of points where the crew lands in that band), average and median rank, and an exclusive rank-band breakdown (1–5 / 6–10 / 11–20 / 21+). #1 win rate and top-5 are diagnostics — the goal is to hold the top-10/top-20 band, not to be cheapest everywhere.'),
-    term('Threats', 'Crews that out-rank the selected crew in ≥30% of the sampled points (up to 8 shown) — its real local competitors. Click one to analyze it.'),
+    term('Main competitors', 'Crews that out-rank the selected crew in ≥30% of the sampled points (up to 8 shown) — its real local competitors. Click one to analyze it.'),
     term('Rate sensitivity', 'Substitutes a hypothetical rate for the selected crew, re-runs the radius sim, and shows the change in top-10%, average rank, rate rank (ties share a rank), and Δ base cost. While a test rate is in the box, “Run simulation” runs <b>at that test rate</b> and labels its results as a what-if; press ↺ to go back to the contract rate.'),
-    term('Tie rate vs #1 threat', 'The rate at which the selected crew ties its #1 threat at the radius center (solved exactly, since NICC cost is linear in rate, then shown rounded <b>down</b> to the cent so that charging the displayed rate really does tie or win). This is a competitive tie-point against one specific competitor — NOT an economic break-even (no company cost data is involved).'),
+    term('Tie rate vs main competitor', 'The rate at which the selected crew ties its #1 threat at the radius center (solved exactly, since NICC cost is linear in rate, then shown rounded <b>down</b> to the cent so that charging the displayed rate really does tie or win). This is a competitive tie-point against one specific competitor — NOT an economic break-even (no company cost data is involved).'),
 
     sub('Incident'),
-    term('Incident ranking', 'Drop a pin anywhere (or click a wildfire) and every available crew is ranked by NICC cost to that point — the <b>same</b> ranking the moat shows. The “Max mob time” filter (6/12/24h) only <b>hides</b> crews whose mobilization (travel + a flat 3h buffer) exceeds the limit; it never changes anyone’s rank, so visible rows keep their true full-field cost rank (numbers may skip). While active, the map narrows to the incident’s top 30 crews. After the pin lands the map is back to normal clicking — a crew dot opens that crew; drag the pin or press <b>Move pin</b> to relocate it.'),
+    term('Incident ranking', 'Drop a pin anywhere (or click a wildfire) and every available crew is ranked by NICC cost to that point — the <b>same</b> ranking crew coverage shows. The “Max mob time” filter (6/12/24h) only <b>hides</b> crews whose mobilization (travel + a flat 3h buffer) exceeds the limit; it never changes anyone’s rank, so visible rows keep their true full-field cost rank (numbers may skip). While active, the map narrows to the incident’s top 30 crews. After the pin lands the map is back to normal clicking — a crew dot opens that crew; drag the pin or press <b>Move pin</b> to relocate it. The mob-time filter, the reference ring, Move pin and Clear incident sit at the top of the ranking panel, above the list they act on.'),
 
     sub('Analysis overlays (one at a time) and Zones'),
-    term('Moat overlay', 'A land-masked grid (~27&nbsp;mi cells, 350&nbsp;mi reach) around the selected crew. Each cell is colored by the crew’s rank in the competitive field there on a five-stop fade: <b>emerald</b> = comfortably top-10, <b>lime</b> = top-10, <b>amber</b> = top-20 edge, <b>orange</b> = just outside, <b>red</b> = rank&nbsp;40+ (outside the useful band). Hover any cell for exact rank, band, and the cheapest competitor.'),
-    term('Company coverage', 'A company-wide moat: the single-crew moat is run for each selected crew (ranked against the full field, 700&nbsp;mi reach, clipped to US land) and unioned. Pick <b>Company&nbsp;A</b>; a price-tier chip isolates a band, or check crews individually. Each cell is colored by the <b>best-ranked</b> selected crew there using the same red→emerald gradient, so green corridors mark where at least one crew is competitive. Add a <b>Company&nbsp;B</b> for two-company mode: cells where only one company is competitive tint toward that company’s hue (A = sky blue, B = magenta), strongest where that company is top-10 and the other has no top-20 presence; cells where both or neither compete keep the plain gradient. Options: include the hypothetical DDL (assign it to A or B), and show all dots vs only analyzed crews. Hover a crew row to light up its own footprint.'),
-    term('Rate desert', 'A CONUS grid (~70&nbsp;mi cells) showing the average rate of the cheapest <b>15</b> crews still available after PL thinning at each location. <b>Teal</b> = cheap field; <b>orange</b> = “desert” where only expensive crews remain. Most meaningful at PL3+ (or a heavier filter); at PL&nbsp;None there is nothing to thin. Hover a cell for avg / lowest / highest surviving rate. Crew dots keep their rate-tier colors here (smaller, with a dark edge): a dot is one crew’s own rate, the surface the going rate around it — the legend can switch them to gray. Under the moat, coverage, cushion and sweep the dots are gray, because those surfaces color by rank, not rate. (Uses point-local thinning — see Methodology.)'),
+    term('Crew coverage (was “Low-cost area”, “moat”)', 'ONE crew’s ground: a land-masked grid (~27&nbsp;mi cells, 350&nbsp;mi reach) around the selected crew. Company coverage asks the same question for every chosen crew of a company at once and reaches 700&nbsp;mi, so a company’s map can show cells a single crew’s map leaves out. Each cell is colored by the crew’s rank in the competitive field there on a five-stop fade: <b>emerald</b> = comfortably top-10, <b>lime</b> = top-10, <b>amber</b> = top-20 edge, <b>orange</b> = just outside, <b>red</b> = rank&nbsp;40+ (outside the useful band). Hover any cell for exact rank, band, and the cheapest competitor.'),
+    term('Company coverage', 'Crew coverage for a whole company: the single-crew calculation is run for each selected crew (ranked against the full field, 700&nbsp;mi reach, clipped to US land) and unioned. Pick <b>Company&nbsp;A</b>; a price-tier chip isolates a band, or check crews individually. Each cell is colored by the <b>best-ranked</b> selected crew there using the same red→emerald gradient, so green corridors mark where at least one crew is competitive. Add a <b>Company&nbsp;B</b> for two-company mode: cells where only one company is competitive tint toward that company’s hue (A = sky blue, B = magenta), strongest where that company is top-10 and the other has no top-20 presence; cells where both or neither compete keep the plain gradient. Options: include the hypothetical DDL (assign it to A or B), and show all dots vs only analyzed crews. Hover a crew row to light up its own footprint.'),
+    term('Local rates (was “rate desert”)', 'A CONUS grid (~70&nbsp;mi cells) showing the average rate of the cheapest <b>15</b> crews still available after PL thinning at each location. <b>Teal</b> = cheap field; <b>orange</b> = “desert” where only expensive crews remain. Most meaningful at PL3+ (or a heavier filter); at PL&nbsp;None there is nothing to thin. Hover a cell for avg / lowest / highest surviving rate. Crew dots keep their rate-tier colors here (smaller, with a dark edge): a dot is one crew’s own rate, the surface the going rate around it — the legend can switch them to gray. Under crew coverage, company coverage, cost gap and rate map the dots are gray, because those surfaces color by rank, not rate. (Uses point-local thinning — see Methodology.) The bar at the bottom-left counts the map’s cells at each rate, in the same colours, with the colour scale’s $58 and $64 ends marked: when most of the map is one colour (at no PL nearly every cell is under $58) it still shows where the cells sit. Hover or focus a bar to outline its cells; the crew-dot switch is there too.'),
     term('Zones', 'A boundary layer, in the <b>Layers</b> group with Wildfires and Alerts. It still cannot share the map with Moat, Coverage or Rate desert (their shapes would lie on top of each other), so turning one on turns the other off and a message says so. Outlines crew markets, with two views (segmented control, top-right). <b>GACC regions</b> (default) draws one clean outline per Geographic Area Coordination Center (10 regions); clicking a region <b>auto-filters</b> the crew list to it (popup “Show all crews” clears it). <b>Dispatch centers</b> draws all 133 NIFC dispatch boundaries; clicking one shows its stats with an opt-in “Filter list to zone.” Both popups show crew count, company count, avg/min/max rate, and the cheapest crew.'),
 
     sub('Informational layers (independent toggles · never affect ranking)'),
@@ -5397,17 +6905,20 @@ function buildGlossary() {
     term('Basemap / theme', 'Light (default) uses an Esri World&nbsp;Topo raster basemap; dark uses an Esri “World Navigation (Dark)” vector basemap. Toggle with the sun/moon button or <code>T</code>.'),
 
     sub('Hypothetical placement'),
-    term('Hypothetical DDL', 'A standalone what-if crew. Open Hypo&nbsp;DDL, set a rate (default $60 ≈ field median), and drop it anywhere. It becomes a real crew object — exact NICC cost, a global rate rank, its own tier color — and is fully included in incident, competitive-radius, moat, coverage, and rate-desert analysis. Select it to analyze it like any real crew; <b>Remove</b> restores the real field. Re-rating or re-placing recomputes everything instantly.'),
+    term('Test crew (hypothetical DDL)', 'A what-if crew. Open <b>Test crew</b> (<kbd>H</kbd>), set a rate (default $60, near the field median) and drop it anywhere. It is ranked by the same cost formula as the real crews and appears in the incident table, competitive radius, crew coverage, company coverage and local rates. It never moves the availability threshold, and the real data is never changed; <b>Remove</b> takes it away.'),
 
     sub('Compare &amp; Planner'),
-    term('Compare years', 'A read-only FY2025 → FY2026 comparison. <b>Companies are compared by rate ladder, not by crew ID</b>: each company’s rates are sorted in each year and set side by side — the average of its cheapest third, its median and the average of its priciest third — plus how many of its crews sit in the field’s cheapest quarter. Click a company for its ladder chart. A crew ID is a contract slot a company re-uses: of the 721 IDs in both years only 273 are still at the same home base (448 moved, 325 of them more than 100 miles), so the <b>Crew IDs</b> tab lists those first and marks the rest as re-used. Entered / exited IDs and a zone roll-up (each zone’s median rate) complete it. While it is on, the map dots are replaced by a delta layer (green = cheaper, red = pricier — only for IDs at the same company and base; small gray = re-used ID, ring = entered, gray ghost = exited) and the dispatch-center Zones view is tinted by each zone’s median-rate change. It never feeds any ranking.'),
+    term('Compare years', 'A read-only FY2025 → FY2026 comparison. <b>Companies are compared by rate ladder, not by crew ID</b>: each company’s rates are sorted in each year and set side by side — the average of its cheapest third, its median and the average of its priciest third — plus how many of its crews sit in the field’s cheapest quarter. Click a company for its ladder chart. A crew ID is a contract slot a company re-uses: of the 721 IDs in both years only 273 are still at the same home base (448 moved, 325 of them more than 100 miles), so the <b>Crew IDs</b> tab lists those first and marks the rest as re-used. Entered / exited IDs and a zone roll-up (each zone’s median rate) complete it. While it is on, the map dots are replaced by a delta layer (green = cheaper, red = pricier — only for IDs at the same company and base; small gray = re-used ID, ring = entered, gray ghost = exited) and the dispatch-center Zones view is tinted by each zone’s median-rate change. It never feeds any ranking. The <b>Overview</b> above the tabs puts both years’ rates on one axis, gives the head counts (each opens its list), shows how many <b>companies</b> raised, held or lowered their average rate per crew (every crew a company fields counts, whichever ID it carries) and names the largest company moves; click one to open its ladder. The <b>Companies</b> tab opens on a chart of the same figure, one line per company (open dot FY2025, filled dot FY2026), with the whole field drawn above it at five positions of the rate ladder; <b>Table</b> switches to the ladder table.'),
     term('Rate ladder', 'A group’s hourly rates in ascending order. Two ladders are compared by position — cheapest with cheapest, priciest with priciest — so it does not matter which crew ID carries which rate. “IDs re-issued” marks a company whose crew IDs changed, on average, at least twice as much as its ladder did (and at least $1): the company handed its IDs different rates, and a by-ID reading would overstate the change.'),
-    term('Planning workspace', 'The Planner (<kbd>P</kbd>) is organised by three questions, one on screen at a time. <b>What should it charge?</b> is the <b>Rate sweep</b> — rate headroom plus the map as the rate moves — with <b>Margin</b> (the external-threat cushion) as a second view. <b>Where could it be based?</b> is the candidate finder. <b>Does it add new ground?</b> is redundancy, for one crew or for every crew in a company. All four tools run through the same ranking engine. Under the crew’s name the panel says in how many map cells it is top-20 right now; when that is zero, the map views are empty at its current rate and it says so. Who the crew competes as, and the test settings, are one line each with a <b>change</b> link. A hypothetical crew is priced, moved and removed in the panel itself. The <b>subject</b> is the selected real crew or the hypothetical DDL. The <b>scenario</b> sets who else is in the field: <b>New co.</b> scores the subject against the unmodified market; <b>Add</b> treats the crews ticked in the Coverage panel as its company (exempt from thinning); <b>Replace</b> also removes the crews you mark as replaced.'),
-    term('Candidate finder', 'Tests the nearest real DDP sites: for each one, a rate grid is run on ~100 sample points within the radius you set (350&nbsp;mi to start with, the rate sweep’s distance) and the highest grid rate that still makes the band is its headroom (never invented points), and labels each <b>Premium</b> (holds the band high up the rate grid), <b>Volume</b> (only strong when cheap) or <b>Balanced</b>. Rows and map dots are linked.'),
-    term('Redundancy', 'How much of the subject’s competitive footprint (top-20 cells) is <b>new reach</b> versus <b>overlap</b> with the company selection — or, in Company audit mode, the same question for every crew in the selection, most redundant first.'),
-    term('External-threat cushion', 'For each cell the subject holds (rank ≤ 20): the $/day gap to the best competitor from a <b>different company</b>. Warm = thin or contested, sky = safest. It measures how safely a cell is held, not what it is worth. In an Add or Replace scenario the company crews in scope also count as the subject’s own side, not as threats.'),
-    term('Rate sweep', 'The one rate tool (the separate Rate optimizer was folded into it on 2026-11-29). It raises and lowers the subject’s rate across a band and, at every step, ranks it in each cell of its map — the 350&nbsp;mi moat lattice. It reports the <b>rate headroom</b>: the highest swept rate at which the crew still lands in the chosen band (top-5 / 10 / 20) in at least your share of those cells, and how far that is above or below its current rate; a rate table gives the band shares at each step. It also maps each held cell’s fate — <b>retained</b>, <b>inherited</b> by a same-company crew, <b>lost</b> or <b>gained</b> — and flags <b>cliffs</b> (a step that drops more than the noise threshold of competitive area) and the competitor crossed. Changing the band or the share re-reads a finished sweep at once. The old optimizer sampled 200&nbsp;mi around the base, where the same test read about $1.50 higher; headroom figures from before the merge are not comparable.'),
-    term('Run context chips', 'Every result and legend carries small chips — year, PL (or sit-rep), domain — recording what it was computed under. If you change the year or PL afterwards the result stays on screen with an orange “settings changed since this run” note until you re-run.'),
+    term('Planner (Planning workspace)', 'The Planner (<kbd>P</kbd>) starts with its <b>subject</b>: an <b>existing crew</b> (the one open), its <b>company</b>, or a <b>test crew</b>. For a crew it lists four questions, and <b>each question shows its answer in the list</b>; nothing waits for a Run button. Opening a question shows the detail behind its answer. <b>How does its rate affect its standing?</b> has two views: the <b>Chart</b> (the highest rate that holds each rank band near its base) and the <b>Map</b> (which ground it keeps, loses or gains as the rate moves). <b>How does it compare with other companies?</b> lists the companies in the top 20 around it and measures its lead where it is top-20. <b>Where else could it be based?</b> gives the same rate limit at existing real crew bases. <b>What does it add to its company?</b> measures overlap with its sister crews; those sister crews stay in the field even under an availability scenario, because they are what it is compared with. The <b>Company</b> subject has two questions: how each of its crews stands on rate, and which of them cover the same ground. Answers follow the year, the availability assumption, the scenario and the test crew: change any of them and the answers are worked out again. None of these recommends a rate or a site: each shows how the ranking formula responds to a change you choose, under the assumptions in force. A real crew is ranked in the <b>market as it is</b>, or <b>without some sister crews</b> you tick; it is never treated as new or as joining a company. A test crew can be a <b>new company</b>, <b>join</b> a company, or <b>replace</b> crews you tick; each choice says what it changes.'),
+    term('Rate limit (“holds to”)', 'The highest hourly rate, to the cent, at which the subject would still rank in a band (top-5, top-10 or top-20) at the chosen share of the places around its base: by default at half of up to ~100 sample points (US land only) within 200 miles. It is worked out exactly from the ranking formula, not by trying a list of rates: at each place the subject’s cost rises in a straight line with its rate, so the rate at which it ties with the 5th, 10th or 20th cheapest other crew is known exactly. The <b>chart</b> draws the share of places for every rate; the table under it gives the same limit at each preparedness level, because the limit rises as cheaper crews are committed. A limit below the current rate means the crew is priced above the rate that would hold the band. It is not a price recommendation: it ignores demand, costs, other companies’ future rates and whether a crew would actually be called.'),
+    term('Who is in the top 20 nearby', 'For the places around the subject’s base: the share of them where each company has at least one crew in the top 20, with the number of its crews that appear and its lowest rate among them. The subject’s own row comes first. Click a company to open it.'),
+    term('Where could it be based? (possible bases)', 'The same rate limit, worked out at the nearest existing real crew bases (never invented points). The list has one row per town (its best base; the map rings every base), compared with where the crew is now: the limit, the difference, the share of places at its current rate, and the going rate nearby (the Local rates value). Rows and map rings are linked; from a chosen base you can <b>put a test crew there</b> at the same rate. The app does not know whether a site is available, what it costs, or whether it meets the agreement’s location rules: check those before acting.'),
+    term('Company rates', 'With a company as the subject: one row per crew with its rate, its rate limit for the chosen band at its own base, and the <b>room</b> between the two (limit minus rate). Above zero it holds the band with room to spare; below zero it is priced above the rate that would hold it. Each row is that crew’s own Rate answer; click it to open the crew.'),
+    term('Overlap (does it add new ground?)', 'How much of the subject’s top-20 ground its company’s other crews do not also reach, judged as if the subject were not there. For a real crew the company is its own company unless you pick crews in Coverage. With the <b>Company</b> subject, each crew is compared with the rest the same way. Shared ground is not the same as wasted ground: it is also backup when a crew is committed, and the app has no demand or cost data to weigh the two.'),
+    term('Cost gap (was “external-threat cushion”)', 'For each cell the subject holds (rank ≤ 20): the $/day gap to the best competitor from a <b>different company</b>. Warm = thin or contested, sky = safest. It measures how safely a cell is held, not what it is worth. It is drawn on the map while the companies question is open. In an Add or Replace scenario the company crews in scope also count as the subject’s own side, not as threats.'),
+    term('Rate on the map (rate sweep)', 'Raises and lowers the subject’s rate across a band and maps each held cell’s fate at every step: <b>kept</b>, <b>taken by a sister crew</b>, <b>lost to another company</b> or <b>gained</b>. Move the slider and the bar above the chart counts the cells in each group at that rate. <b>Cliffs</b> are steps that drop more than the noise threshold of competitive area, with the competitor crossed. The cliff list is summarised in one line and split into <b>raising</b> (ground lost; steps that lose cells first, then largest) and <b>cutting</b> (ground won), five of each until you ask for all. Each row has a bar for its size; hover or focus flashes its cells; click or Enter lists every crew crossed, moves the slider to that rate and pans the map there.'),
+    term('Run context chips', 'Legends carry small chips (year, PL or sit-rep, domain) recording what they were computed under. Planner answers need no such flag: they are worked out again whenever the year, the availability assumption, the scenario or the test crew changes.'),
 
     sub('Experimental / review-only (IMSR live data)'),
     term('IMSR live data', 'An optional, clearly-labeled integration of the daily NIFC Incident Management Situation Report (IMSR), behind a master switch (currently <b>enabled for review</b>). It is <b>unverified review data</b> and <b>never</b> changes ranking, NICC math, or crew membership. It supplies three additive surfaces below, each of which fails safe to “nothing shown.”'),
@@ -5416,24 +6927,30 @@ function buildGlossary() {
     term('IMSR incident debug', 'When you click a wildfire that <b>exactly</b> matches an IMSR incident for the current day, the incident panel shows a small review-only block (IMSR crews / engines / personnel), labeled “not app truth.” It never affects the ranking.'),
 
     sub('Reference'),
-    term('Keyboard', '<code>I</code> incident · <code>H</code> hypo DDL · <code>P</code> planner · <code>/</code> search · <code>Z</code> zones · <code>M</code> moat · <code>C</code> coverage · <code>D</code> desert · <code>X</code> compare · <code>Y</code> contract year · <code>W</code> wildfires · <code>A</code> alerts · <code>F</code> fire filters · <code>T</code> theme · <code>?</code> this help · <code>Esc</code> cancel/close. In the crew list: <code>↑</code> <code>↓</code> move, <code>Enter</code> opens the crew.'),
+    term('Keyboard', '<code>I</code> incident · <code>H</code> test crew · <code>P</code> planner · <code>/</code> search · <code>Z</code> zones · <code>M</code> crew coverage · <code>C</code> coverage · <code>D</code> local rates · <code>X</code> compare · <code>Y</code> contract year · <code>W</code> wildfires · <code>A</code> alerts · <code>F</code> fire filters · <code>T</code> theme · <code>?</code> this help · <code>Esc</code> cancel/close. In the crew list: <code>↑</code> <code>↓</code> move, <code>Enter</code> opens the crew.'),
 
     /* ===================== METHODOLOGY ===================== */
     section('Methodology', 'How the numbers are produced, and how to read the map.'),
 
     term('What the map answers', 'For a given fire location and national readiness level: which crews are the cheapest to dispatch there, and where does each crew or company hold a durable cost advantage. Two crew facts drive everything — the hourly <b>rate</b> (which fixes the labor cost and the rate ranking) and the home <b>DDP</b> (which fixes travel distance).'),
-    term('The cost model', 'A crew’s cost at a point is its fixed <code>base_cost</code> (rate × 20 × 14 × 8) plus round-trip travel <code>(rate × 20 ÷ 50) × distance × 2</code>, where distance is straight-line haversine air miles. So cost rises with both rate and distance: a crew’s standing is local. <b>Global rank</b> is the pure rate ordering within the active contract year (1–802 in FY2025, 1–880 in FY2026); a crew’s <b>situational rank</b> at a point is the NICC-cost ordering of the available field there.'),
-    term('Availability — two thinning models', 'PL thinning has two forms. <b>Global</b> thinning (by each crew’s own rate) drops the cheapest (1−keep) of the field regardless of location and powers <b>every ranking view</b>; because the survivors are point-independent, ranking them by cost-to-point is not circular. <b>Point-local</b> thinning (by cost to the specific point) is used <b>only</b> by the rate desert, as a per-location market-structure lens. Point-local thinning is deliberately <b>not</b> used for ranking — it would delete exactly the crews that beat a subject there and false-rank an expensive crew #1. One function computes the effective keep-fraction (preset × intensity slider), so all views thin identically.'),
-    term('Model D — one shared field', 'The selected crew is treated as the hypothesis (“if I dispatch THIS crew here”) and is exempt from thinning; competitors are thinned around it. The moat, the dropped-incident table, and the competitive-radius sim all consume this one field, so a crew’s <b>moat rank at a point equals its incident rank there</b>. Without it, a locally-cheap crew would thin itself out of a table ranked around a different subject — the “moat says #1, incident says gone” contradiction this design avoids. With no crew selected, the whole field is thinned literally.'),
-    term('Reading the moat &amp; coverage', 'A rank→strength curve anchors rank&nbsp;1 = 1.0, rank&nbsp;10 = 0.70, rank&nbsp;20 = 0.35, fading to 0 by rank&nbsp;40; the five-stop color and the hover wording both track these cutoffs. “Competitive” means top-20 (the useful band); “strong” means top-10. The single-crew moat reaches 350&nbsp;mi and is land-masked. Coverage reuses the identical per-crew math, reaches 700&nbsp;mi, clips to US land, and unions by best (max) strength. Two-company coloring only re-tints one-sided cells; both/neither cells stay on the plain gradient, so coverage reads as the moat first.'),
+    term('The cost model', 'A crew’s ranking cost at a point is its fixed <code>base_cost</code> (rate × 20 × 14 × 8) plus round-trip travel <code>(rate × 20 ÷ 50) × distance × 2</code>, where distance is straight-line air miles. This is the formula as quoted in the project’s research brief; the contract clause itself is not in this copy, so treat it as unverified until checked against the agreement. Cost rises with both rate and distance, so a crew’s standing is local. Crews with <b>exactly</b> the same cost share a rank: the brief says the agreement settles ties by a drawing, and the app shows the best place a tied crew could draw (the incident table marks them “tied” and says how many share it).'),
+    term('Availability — one threshold, one local lens', 'Every ranking view uses one <b>national rate threshold</b>: crews priced under it are treated as busy elsewhere, whatever their location, with equal rates kept together (see Availability assumption). Because the survivors do not depend on the point, ranking them by cost to the point is not circular. Only <b>Local rates</b> uses a second, <b>point-local</b> lens (at each place, the cheapest crews to that place are taken first) to describe market structure; it is never used to rank, because it would remove exactly the crews that beat a subject there. One function computes the effective share (scenario × extra tightening), so every view uses the same one.'),
+    term('One shared field', 'The crew you are analyzing is always kept (“if this crew were available here”), and the other crews are filtered by the same threshold as everywhere else. Crew coverage, the incident table and the competitive-radius simulation all use this one field, so a crew’s <b>rank at a point is the same in each</b>. Before 2026-11-30 the cut depended on which crew was selected (and split crews with equal rates by ID); now it does not.'),
+    term('Reading crew &amp; company coverage', 'A rank→strength curve anchors rank&nbsp;1 = 1.0, rank&nbsp;10 = 0.70, rank&nbsp;20 = 0.35, fading to 0 by rank&nbsp;40; the five-stop color and the hover wording both track these cutoffs. “Competitive” means top-20 (the useful band); “strong” means top-10. Crew coverage (one crew) reaches 350&nbsp;mi and is land-masked. Coverage reuses the identical per-crew math, reaches 700&nbsp;mi, clips to US land, and unions by best (max) strength. Two-company coloring only re-tints one-sided cells; both/neither cells stay on the plain gradient, so company coverage reads like crew coverage first.'),
     term('Reading the rate desert', `Per cell, ${DESERT_CONFIG.samplesPerCell} sub-points (a 2×2 grid) are sampled, the field is thinned point-locally at each, the cheapest 15 survivors’ rates are averaged, and those are averaged across the sub-points. Color runs teal→orange across roughly $58–$64 (contrast around the ~$61 median). Higher PL removes more cheap crews, so deserts widen.`),
-    term('Scenario tools', 'Competitive radius samples ~100 points on a sunflower grid (US-land points only), buckets ranks into exclusive bands, flags threats (beat you ≥30% of points), and solves the tie rate vs the #1 threat exactly. Rate sensitivity re-runs the radius sim at a test rate; its “new global rank” excludes the subject’s own current self so a raise isn’t counted against the new rate. The hypothetical DDL is injected as a real crew so it competes everywhere — its rank/color fields are display-only; all math keys off its rate and location.'),
-    term('Interpreting colors &amp; ranks', 'Colors and ranks are about price competitiveness, not quality, contract status, or guaranteed availability. Being #1 is a diagnostic; the operational goal is the top-10/top-20 band. Skipped numbers in the incident table are expected (unreachable crews are hidden, not renumbered). Sweep PL up and down to see how a more committed field reshapes each crew’s advantage.'),
-    term('Layers of logic — what’s trusted vs not', '<b>Production (drives ranking):</b> NICC cost, global/situational rank, PL thinning, the Model-D field, and the moat / coverage / desert / zones / incident / competitive-radius / rate-sensitivity / hypothetical-DDL tools. <b>Informational only (never affects ranking):</b> wildfires, weather alerts, the transportation overlay, and the basemap. <b>Review-only / experimental / additive (IMSR):</b> the PL tint, sit-rep thinning, and incident debug block — unverified, removable, and fail-safe; the master switch is currently on for review. <b>Debug-only:</b> the console helper <code>__moatAudit(lat,lng)</code> cross-checks moat vs incident rank, and on-map sample dots appear only with <code>?debugDots</code> in the URL.'),
-    term('Limitations &amp; caveats', 'Distances are straight-line air miles, not road miles or drive time; travel cost and mobilization time are a 50&nbsp;mph approximation plus a flat 3h buffer. PL keep-fractions are modeling assumptions, not live availability, and the intensity slider is a what-if (the only data-driven option, sit-rep, is unverified). The US land mask is a simplified outline (the Great Lakes count as land), so desert/coverage cells can clip slightly. Tier colors are fixed dollar bands and encode none of quality, contract status, or real availability. GACC membership is computed by point-in-polygon against the dispatch-zone geometry (more accurate than the raw <code>disp_unit_id</code>, which misfiled ~17% of edge crews). IMSR surfaces reflect the report’s source date; if older than a day they are flagged stale, and every IMSR accessor fails safe to “nothing shown.”'),
+    term('Scenario tools', 'Competitive radius samples ~100 points on a sunflower grid (US-land points only), buckets ranks into exclusive bands, lists main competitors (cheaper at ≥30% of points), and solves the tie rate against the main one exactly. Rate sensitivity re-runs the radius simulation at a test rate; its rate rank excludes the crew’s own current rate so a raise isn’t counted against itself. The test crew competes everywhere like a real crew; all math keys off its rate and location.'),
+    term('Interpreting colors &amp; ranks', 'Colors and ranks are about price competitiveness, not quality, contract status, or guaranteed availability. A rank is a position on the cost list, not a prediction of who gets an order: dispatchers work down the list by availability and acceptance, which the app does not model. The top-10/top-20 band is more useful than #1. Skipped numbers in the incident table are expected (unreachable crews are hidden, not renumbered), and equal numbers mean an exact cost tie. Try the availability scenarios to see how a more committed field would reshape each crew’s standing.'),
+    term('Layers of logic — what’s trusted vs not', '<b>Drives ranking:</b> the cost formula, rate rank and rank at a point, the availability threshold, the shared field, and crew coverage / company coverage / local rates / zones / incident / competitive-radius / rate-sensitivity / test-crew tools. <b>Informational only (never affects ranking):</b> wildfires, weather alerts, the transportation overlay, and the basemap. <b>Review-only / experimental / additive (IMSR):</b> the PL tint, sit-rep thinning, and incident debug block — unverified, removable, and fail-safe; the master switch is currently on for review. <b>Debug-only:</b> the console helper <code>__moatAudit(lat,lng)</code> cross-checks crew coverage vs incident rank, and on-map sample dots appear only with <code>?debugDots</code> in the URL.'),
+    term('Limitations &amp; caveats', 'Distances are straight-line air miles, not road miles or drive time; travel cost and mobilization time are a 50&nbsp;mph approximation plus a flat 3h buffer. The availability shares are assumptions, not live availability, and extra tightening is a what-if (the data-driven option, sit-rep, is unverified). Every place counts the same: there is no fire-likelihood or demand weighting. Competitors keep their published rates. Some crew locations are approximate (geocoded to a city centre; the crew panel says so). The US land mask is a simplified outline (the Great Lakes count as land), so cells near coasts can clip. Tier colors are fixed dollar bands and say nothing about quality, contract status or real availability. GACC membership is computed by point-in-polygon against the dispatch-zone geometry. IMSR data more than a day old (or undated, or dated in the future) is drawn faint and marked <b>OUT OF DATE</b>, and every IMSR feature fails safe to “nothing shown.”'),
   ];
 
   $('glossary-body').innerHTML = html.join('');
+  // Contents links scroll inside the dialog and never change the page URL.
+  $('glossary-body').querySelectorAll('.gloss-toc a').forEach(a => a.addEventListener('click', (e) => {
+    e.preventDefault();
+    const t = document.getElementById(a.getAttribute('href').slice(1));
+    if (t) t.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }));
 }
 
 function capitalize(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
@@ -5466,6 +6983,76 @@ function medianOf(vals) {
   const v = vals.slice().sort((a, b) => a - b), n = v.length;
   return !n ? null : n % 2 ? v[(n - 1) / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
 }
+/* ---------- Company competitive position (2026-11-30, second pass) ----------
+   The question an owner asks first: which of my crews rank top-20 anywhere, and which nowhere?
+   It was only findable at the bottom of Planner > Overlap. Same cell math as the Coverage view
+   (crewCompetitiveCells: 0.4° land cells within 700 mi of each base, ranked by the agreement cost
+   against every real crew of the year, all available). A calculation on the rate sheet; it says
+   nothing about how often orders arrive anywhere. Cached per year + company. */
+let coPosJob = null;
+const coPosCache = new Map();
+const coPosKey = (name) => `${STATE.year}|${companyKey(name)}`;
+function cancelCompanyPosition() { if (coPosJob) { coPosJob.cancel(); coPosJob = null; hideProgress(); if (companyOpenName) renderCompanyPanel(); } }
+function runCompanyPosition(name) {
+  const f = companyFacts(name);
+  if (!f || coPosJob) return;
+  const busy = plannerJob ? 'a Planner run' : (STATE.activeOverlay && STATE.activeOverlay !== 'zones' && !$('overlay-progress').hidden) ? 'a map overlay' : null;
+  if (busy) { toast(`${busy[0].toUpperCase() + busy.slice(1)} is still calculating. Wait for it to finish, or press Cancel, then check again.`, { kind: 'warn', key: 'copos-busy' }); return; }
+  const field = DATA.crews.filter(c => !c.hypo);
+  const key = coPosKey(name), rows = [];
+  showProgress(`Checking ${f.crews.length} crew${f.crews.length === 1 ? '' : 's'}…`);
+  coPosJob = runChunked(f.crews, (crew) => {
+    const cells = crewCompetitiveCells(crew, field);
+    let top20 = 0, top10 = 0;
+    const keys = [];
+    for (const c of cells) if (c.rank <= MOAT_CONFIG.bandOuter) { top20++; keys.push(c.key); if (c.rank <= MOAT_CONFIG.bandTop) top10++; }
+    rows.push({ crew, top20, top10, keys });
+  }, {
+    chunk: 1,
+    onProgress: (d, t) => setProgress(`Checking where each crew ranks… ${d}/${t}`),
+    onDone: () => {
+      coPosJob = null; hideProgress();
+      const union = new Set();
+      for (const r of rows) for (const k of r.keys) union.add(k);
+      rows.sort((a, b) => b.top20 - a.top20 || b.top10 - a.top10 || a.crew.rate - b.crew.rate || a.crew.id.localeCompare(b.crew.id));
+      coPosCache.set(key, { rows: rows.map(({ keys, ...r }) => r), union: union.size, fieldN: field.length });
+      if (companyOpenName && companyKey(companyOpenName) === companyKey(name)) renderCompanyPanel();
+    },
+  });
+  if (companyOpenName) renderCompanyPanel();
+}
+function companyPositionHtml(f) {
+  const band = MOAT_CONFIG.bandOuter, top = MOAT_CONFIG.bandTop;
+  const r = coPosCache.get(coPosKey(f.name));
+  const scope = `Ranked by the agreement cost formula on map cells of about 27 mi, on US land within ${MOAT_CONFIG.coverageRadius} mi of each base, against all ${YEARS[STATE.year].label} crews on the rate sheet with every crew available${DATA.crews.some(c => c.hypo) ? ' (your test crew is not counted here; Coverage counts it)' : ''}. A position on the cost list, not a forecast of orders.`;
+  if (!r) {
+    const busy = !!coPosJob;
+    return `<div class="section co-pos">
+      <div class="section-title"><span>Competitive position ${infoDot('Competitive position', scope)}</span></div>
+      <button class="btn btn-sm btn-primary" data-co="position"${busy ? ' disabled' : ''} title="Which of these ${f.crews.length} crews rank in the top ${band} anywhere on the map, and which nowhere">${busy ? 'Checking…' : 'Check competitive position'}</button>
+      <span class="hint" style="margin-left:6px">about ${Math.max(1, Math.round(f.crews.length * 0.25))} s</span>
+    </div>`;
+  }
+  const held = r.rows.filter(x => x.top20 > 0), none = r.rows.filter(x => x.top20 === 0);
+  const n = r.rows.length;
+  const lead = held.length === 0
+    ? `None of the ${n} crews ranks in the top ${band} anywhere.`
+    : held.length === n
+      ? `All ${n} crew${n === 1 ? '' : 's'} rank in the top ${band} somewhere.`
+      : `${held.length} of ${n} crews rank in the top ${band} somewhere; <b>${none.length} rank top-${band} nowhere</b>.`;
+  const small = (x) => x.top20 > 0 && x.top20 < 10;
+  return `<div class="section co-pos">
+    <div class="section-title"><span>Competitive position ${infoDot('Competitive position', scope)}</span><span class="filter-readout">${held.length}/${n}</span></div>
+    <p class="co-pos-lead">${lead}${held.length ? ` Together they rank top-${band} in <b>${r.union.toLocaleString()}</b> map cells.` : ''}</p>
+    ${held.length ? `<table class="dtable co-pos-t">
+      <thead><tr><th>Crew</th><th class="num">Rate</th><th class="num" title="Map cells where this crew ranks ${band} or better">Top-${band} cells</th><th class="num" title="Map cells where this crew ranks ${top} or better">Top-${top}</th></tr></thead>
+      <tbody>${held.map(x => `<tr class="clickable" data-id="${esc(x.crew.id)}" tabindex="0"><td>${esc(x.crew.id)}${small(x) ? ' <span class="hint" title="Fewer than 10 cells: a thin edge, sensitive to small changes">thin</span>' : ''}</td><td class="num">${fmtRate(x.crew.rate)}</td><td class="num">${x.top20.toLocaleString()}</td><td class="num">${x.top10.toLocaleString()}</td></tr>`).join('')}</tbody>
+    </table>` : ''}
+    ${none.length ? `<div class="co-pos-none"><b>Top-${band} nowhere:</b> ${none.map(x => `<button type="button" class="link-btn" data-id="${esc(x.crew.id)}">${esc(x.crew.id)}</button> <span class="hint">${fmtRate(x.crew.rate)}</span>`).join(', ')}</div>` : ''}
+    <div class="hint" style="margin-top:6px">A position on the cost list, not a forecast of orders. Click a crew for its own coverage map.</div>
+  </div>`;
+}
+
 function companyFacts(name) {
   const crews = DATA.crews.filter(c => !c.hypo && c.company === name).sort((a, b) => a.rate - b.rate || a.rank - b.rank);
   if (!crews.length) return null;
@@ -5551,7 +7138,7 @@ function renderCompanyPanel() {
     </div>
     <div class="panel-body">
       <div class="kv-grid">
-        <div class="kv"><span class="kv-label">Lowest rate</span><span class="kv-val big">${fmtRate(f.min)}</span><span class="hint">${esc(f.best.id)} · rate rank #${f.best.rank}</span></div>
+        <div class="kv"><span class="kv-label">Lowest rate</span><span class="kv-val big">${fmtRate(f.min)}</span><span class="hint">${esc(f.best.id)} · ${rateRankWords(f.best)}</span></div>
         <div class="kv"><span class="kv-label">Highest rate</span><span class="kv-val big">${fmtRate(f.max)}</span><span class="hint">${f.max === f.min ? 'all crews at one rate' : `spread ${fmtRate(f.max - f.min)}`}</span></div>
         <div class="kv"><span class="kv-label">Median rate</span><span class="kv-val">${fmtRate(f.median)}</span><span class="hint">${Math.abs(dMed) < 0.005 ? 'at' : fmtRate(Math.abs(dMed)) + (dMed > 0 ? ' above' : ' below')} the field median (${fmtRate(f.fieldMedian)})</span></div>
         <div class="kv"><span class="kv-label">Crews by rate tier</span>
@@ -5564,16 +7151,17 @@ function renderCompanyPanel() {
         ${!home && hname ? `<button class="btn btn-sm" data-co="vs" title="Coverage with ${esc(hname)} as company A and this company as company B">Coverage vs ${esc(plainCompany(hname))}</button>` : ''}
         ${!home ? `<button class="btn btn-sm" data-co="sethome" title="Mark this company's crews on the map and in the list, and open it from the Home card">Set as home</button>` : ''}
       </div>
+      ${companyPositionHtml(f)}
       <div class="section">
         <div class="section-title"><span>Crews · lowest rate first</span><span class="filter-readout">${f.crews.length}</span></div>
         <table class="dtable co-crews">
-          <thead><tr><th>Crew</th><th>Dispatch zone</th><th class="num">Rate</th><th class="num">Rank</th></tr></thead>
+          <thead><tr><th>Crew</th><th>Dispatch zone</th><th class="num">Rate</th><th class="num" title="Position among all ${YEARS[STATE.year].label} rates, lowest first. Price only: no travel, no location.">Rate rank</th></tr></thead>
           <tbody>${f.crews.map(c => `<tr class="clickable${c.id === selId ? ' me' : ''}" data-id="${esc(c.id)}" tabindex="0">
             <td><span class="tdot" style="background:var(--${c.color})"></span>${esc(c.id)}</td>
             <td class="t-company">${esc(c.hucc_name || c.hucc)}</td>
-            <td class="num">${fmtRate(c.rate)}</td><td class="num">#${c.rank}</td></tr>`).join('')}</tbody>
+            <td class="num">${fmtRate(c.rate)}</td><td class="num">${rateRankText(c)}</td></tr>`).join('')}</tbody>
         </table>
-        <div class="hint" style="margin-top:6px">Rank is the rate rank in ${YEARS[STATE.year].label} (1 = lowest rate). Click a crew to open it.</div>
+        <div class="hint" style="margin-top:6px">Rate rank compares price only, across all ${DATA.crews.filter(c => !c.hypo).length} ${YEARS[STATE.year].label} crews (1 = lowest rate). Crews that charge the same rate share one rank, wherever they are based. Rank at a fire adds travel. Click a crew to open it.</div>
       </div>
     </div>`;
   panel.hidden = false; dockNote(panel.id);
@@ -5584,6 +7172,9 @@ function renderCompanyPanel() {
   const tb = el('.co-crews tbody', panel);
   tb.addEventListener('click', (e) => open(e.target.closest('tr[data-id]')));
   tb.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(e.target.closest('tr[data-id]')); } });
+  const pos = el('.co-pos', panel);
+  pos.addEventListener('click', (e) => open(e.target.closest('[data-id]')));
+  pos.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-id]')) { e.preventDefault(); open(e.target); } });
 }
 function companyTool(tool, f) {
   if (tool === 'list') {
@@ -5596,6 +7187,7 @@ function companyTool(tool, f) {
   } else if (tool === 'coverage') openCoverageFor(f.name, null);
   else if (tool === 'vs') openCoverageFor(homeCompanyName() || f.name, homeCompanyName() ? f.name : null);
   else if (tool === 'sethome') setHomeCompany(f.name);
+  else if (tool === 'position') runCompanyPosition(f.name);
 }
 
 /* ============================================================
@@ -5666,20 +7258,19 @@ function fillPlShares() {
     if (cfg) n.textContent = Math.round(cfg.keepFraction * 100) + '%';
   });
 }
-/* Same arithmetic as the engine's global thinning (thinFieldGlobal drops the cheapest
-   floor(n × (1 − keep)) crews). With a crew selected that crew is always kept and the
-   others are thinned around it, so a ranking can differ by one — the title says so. */
+/* The engine's own availability numbers (dispatch.js fieldAvailability): crews priced
+   under the scenario's rate threshold are set aside, ties together. */
 function updatePlField(previewSlider = STATE.plSlider) {
   const out = $('pl-field-n');
   if (!out || !DATA.crews) return;
-  const n = DATA.crews.length;
   const keep = effectiveKeepFraction(STATE.plKey, previewSlider);
-  const left = keep >= 1 ? n : n - Math.floor(n * (1 - keep));
+  const av = fieldAvailability(DATA.crews, keep);
+  const n = av.total, left = av.kept;
   out.textContent = left.toLocaleString();
   $('pl-field-total').textContent = n.toLocaleString();
   $('pl-meter-fill').style.width = (n ? left / n * 100 : 100) + '%';
-  $('pl-field-out').textContent = left < n ? `${(n - left).toLocaleString()} lowest-cost set aside` : 'nobody set aside';
-  $('pl-field').title = `${left} of ${n} crews are treated as available${left < n ? `; the ${n - left} lowest-cost crews are assumed committed elsewhere` : ''}. A crew you select is always kept, and the others are thinned around it.`;
+  $('pl-field-out').textContent = left < n ? `${(n - left).toLocaleString()} under ${fmtRate(av.cutoffRate)} set aside` : 'nobody set aside';
+  $('pl-field').title = `${left} of ${n} crews are treated as available${left < n ? `; the ${n - left} crews priced under ${fmtRate(av.cutoffRate)}/hr are assumed committed elsewhere (crews with the same rate are kept or set aside together)` : ''}. A crew you select is always kept; selecting it never changes who else is available. This is an assumption for stress-testing, not a forecast.`;
 }
 
 /* ============================================================
@@ -5690,36 +7281,65 @@ function updatePlField(previewSlider = STATE.plSlider) {
    ============================================================ */
 const TIPS = {
   year:      { h: 'Contract year', k: 'Y', t: 'Each contract year is its own field of crews with its own rates and ranks (FY2025: 802 crews · FY2026: 880). Switching re-ranks everything on the new field; an incident pin is kept.' },
-  rate:      { h: 'Hourly rate', t: 'Bars count crews per $1 of hourly rate. Colours are fixed dollar tiers: green under $59.50, yellow to $61, orange to $63, red $63 and up. Drag the handles to list and map only that rate range. Colour is price, not quality.' },
-  pl:        { h: 'Preparedness level', t: 'Simulates other fires drawing crews away. A higher PL keeps less of the field: None 100% · PL2 ≈90% · PL3 ≈70% · PL4 ≈43% · PL5 ≈18%. The lowest-rate crews go first, which opens the field for pricier crews near a fire. Every ranking and overlay uses it.' },
-  intensity: { h: 'Filter intensity', t: 'Adds filtering on top of the PL preset. Left is the preset as it is; dragging right keeps less of the field, down to 40% of the preset’s share. A what-if, not data.' },
+  rate:      { h: 'Hourly rate', t: () => `Bars count crews per $1 of hourly rate in ${YEARS[STATE.year].label}. The axis spans both contract years, so the two years read on one scale. Drag the handles to list and map only a rate range; a handle at its end means no limit on that side. Colour is price, not quality.` },
+  tiers:     { h: 'Rate tiers', t: () => {
+    const rows = TIER_ORDER.map(t => {
+      const n = y => (DATA.crewsByYear[y] || []).filter(c => c.color === t).length;
+      return `<tr><td><span class="ldot" style="background:var(--${t})"></span>${TIERS[t].name}</td><td>${TIERS[t].label}</td><td class="n">${n(2025)}</td><td class="n">${n(2026)}</td></tr>`;
+    }).join('');
+    return `<table class="tip-tbl"><tr><th>Tier</th><th>Rate</th><th>FY25</th><th>FY26</th></tr>${rows}</table>Fixed dollar bands, the same in both contract years, so a colour means the same price in either year. They are not shares of the field (FY2026 has far more green crews than FY2025) and not a contract category.`;
+  } },
+  pl:        { h: 'Availability assumption', t: 'A stress test, not a contract rule or a forecast. It treats the lowest-priced crews as already busy on other fires: None keeps everyone; the PL2–PL5 buttons keep about 90 / 70 / 43 / 18% of the field. Those shares are planning assumptions — no dispatch data calibrates them, and 2026 orders often went to crews well down the cost list. Crews with the same rate are kept or set aside together. A crew you select is always kept. Every ranking uses it (Local rates applies the same share point by point).' },
+  intensity: { h: 'Extra tightening', t: 'Sets aside more of the field on top of the scenario: dragging right keeps less, down to 40% of the scenario’s share. A what-if, not data.' },
   thinning:  { h: 'Thinning source', t: 'PL uses the preset above. Sit-rep (experimental) takes the share of crews still available from today’s IMSR national totals instead; it can only be chosen when today’s report carries them.' },
-  planner:   { h: 'Planner', k: 'P', t: 'Three questions about a selected crew or a hypothetical one: what should it charge, where could it be based, and does it add new ground for its company. One question shows at a time; nothing is computed until you press its button.' },
-  hypo:      { h: 'Hypothetical DDL', k: 'H', t: 'Place a what-if crew at any point and rate. It joins the field as a real competitor in every ranking and overlay until you remove it.' },
+  planner:   { h: 'Planner', k: 'P', t: 'Three questions about a selected crew or a test crew: how does its rate affect its standing, where could it be based, and does it add new ground for its company. None recommends a rate or a site. One question shows at a time; nothing is computed until you press its button.' },
+  hypo:      { h: 'Test crew', k: 'H', t: 'Place a what-if crew at any point and rate. It joins the field as a real competitor in every ranking and overlay until you remove it.' },
   zones:     { h: 'Zones', k: 'Z', t: 'Outlines the 10 GACC regions or the 133 dispatch-center boundaries. Click one for its crew count and rates; a GACC click also filters the crew list to it. Cannot be shown together with Moat, Coverage or Rate desert.' },
-  moat:      { h: 'Moat', k: 'M', t: 'Where the selected crew ranks top-10 or top-20 against the available field, cell by cell, within 350 mi. Green = comfortably top-10, red = rank 40 or worse. Select a crew first.' },
-  coverage:  { h: 'Company coverage', k: 'C', t: 'The moat of a whole company: each selected crew’s footprint (700 mi reach) combined, coloured by the best-ranked crew in each cell. Add a second company to see who holds which ground.' },
-  desert:    { h: 'Rate desert', k: 'D', t: 'The average rate of the 15 cheapest crews still available at each place after PL thinning. Teal = cheap field, orange = only expensive crews remain. Most useful at PL3 or higher.' },
+  moat:      { h: 'Crew coverage', k: 'M', t: 'Where ONE selected crew ranks top-10 or top-20 against the available field, cell by cell, within 350 mi of its base. Colour is rank, not price. Select a crew first.' },
+  coverage:  { h: 'Company coverage', k: 'C', t: 'The same rank cells for a whole company: every selected crew’s cells within 700 mi combined, coloured by the best-ranked crew in each cell. Add a second company to see who holds which ground.' },
+  desert:    { h: 'Local rates', k: 'D', t: 'The average rate of the 15 cheapest crews still available at each place after PL thinning. Teal = cheap field, orange = only expensive crews remain. Most useful at PL3 or higher.' },
   compare:   { h: 'Compare years', k: 'X', t: 'Read-only FY2025 → FY2026 comparison. Companies are compared by rate ladder — cheapest third, median, priciest third — not by crew ID, because a company re-uses its IDs across bases and rates. It never feeds a ranking.' },
 };
+/* Info popovers (third pass, 2026-11-30). Secondary explanations sit behind small "i"
+   buttons (and the underlined terms). Nothing opens on hover. A click or Enter opens the note;
+   a second click, Escape (focus goes back to the button), a click elsewhere, scrolling or using
+   another control closes it. One note at a time. Content: TIPS[key] or a note registered by
+   infoDot() for text built at render time. */
+const INFO_DYN = new Map();
+let infoSeq = 0;
+function infoDot(label, html, { cls = '' } = {}) {
+  const id = 'n' + (++infoSeq);
+  INFO_DYN.set(id, { h: label, t: html });
+  if (INFO_DYN.size > 600) INFO_DYN.delete(INFO_DYN.keys().next().value);
+  return `<button type="button" class="info-dot${cls ? ' ' + cls : ''}" data-info="${id}" aria-label="About: ${esc(label)}" aria-expanded="false">i</button>`;
+}
+function infoDotKey(key, label) {
+  return `<button type="button" class="info-dot" data-info="${key}" aria-label="About: ${esc(label || (TIPS[key] && TIPS[key].h) || key)}" aria-expanded="false">i</button>`;
+}
+function infoContent(node) {
+  const k = node.dataset.info || node.dataset.tip;
+  const d = TIPS[k] || INFO_DYN.get(k);
+  if (!d) return null;
+  return { h: d.h, k: d.k, t: typeof d.t === 'function' ? d.t() : d.t };
+}
 function wireTips() {
   const tip = document.createElement('div');
-  tip.id = 'app-tip'; tip.className = 'app-tip'; tip.setAttribute('role', 'tooltip'); tip.hidden = true;
+  tip.id = 'app-tip'; tip.className = 'app-tip'; tip.setAttribute('role', 'dialog'); tip.hidden = true;
+  tip.setAttribute('aria-labelledby', 'app-tip-h');
   document.body.append(tip);
-  let timer = null, shown = null, hovered = null, byKeyboard = false;
-  const hide = () => {
-    clearTimeout(timer); timer = null;
-    if (shown) shown.removeAttribute('aria-describedby');
-    shown = null; byKeyboard = false; tip.hidden = true;
+  let shown = null;
+  const hide = ({ refocus = false } = {}) => {
+    if (shown) { shown.setAttribute('aria-expanded', 'false'); shown.removeAttribute('aria-describedby'); if (refocus && document.contains(shown)) shown.focus({ preventScroll: true }); }
+    shown = null; tip.hidden = true;
   };
-  const show = (node, viaKeyboard = false) => {
-    const d = TIPS[node.dataset.tip];
+  const show = (node) => {
+    const d = infoContent(node);
     if (!d || !document.contains(node)) return;
-    clearTimeout(timer); timer = null;
-    if (shown && shown !== node) shown.removeAttribute('aria-describedby');
-    shown = node; byKeyboard = viaKeyboard;
-    tip.innerHTML = `<div class="tip-h"><span>${d.h}</span>${d.k ? `<kbd>${d.k}</kbd>` : ''}</div><div class="tip-t">${d.t}</div>`;
+    if (shown && shown !== node) hide();
+    shown = node;
+    tip.innerHTML = `<div class="tip-h" id="app-tip-h"><span>${d.h}</span>${d.k ? `<kbd>${d.k}</kbd>` : ''}</div><div class="tip-t">${d.t}</div>`;
     tip.hidden = false;
+    node.setAttribute('aria-expanded', 'true');
     node.setAttribute('aria-describedby', 'app-tip');
     // below the control, kept on screen; above it when there is no room below
     const r = node.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
@@ -5727,35 +7347,28 @@ function wireTips() {
     const top = r.bottom + 8 + h <= vh - 8 ? r.bottom + 8 : Math.max(8, r.top - 8 - h);
     tip.style.left = Math.round(left) + 'px'; tip.style.top = Math.round(top) + 'px';
   };
-  document.addEventListener('pointerover', (e) => {
-    if (e.pointerType === 'touch') return;
-    const n = e.target.closest ? e.target.closest('[data-tip]') : null;
-    if (n === hovered) return;
-    hovered = n;
-    if (shown && shown !== n && !byKeyboard) hide();
-    clearTimeout(timer); timer = null;
-    if (n && n !== shown) timer = setTimeout(() => { if (hovered === n) show(n); }, 480);
-  });
-  document.documentElement.addEventListener('pointerleave', () => { hovered = null; if (!byKeyboard) hide(); });
-  document.addEventListener('focusin', (e) => {
-    const n = e.target.closest ? e.target.closest('[data-tip]') : null;
-    if (n && n.matches(':focus-visible')) show(n, true);
-  });
-  document.addEventListener('focusout', (e) => { if (shown && e.target === shown) hide(); });
-  // an underlined term has no other job: a click / tap opens (or closes) its note.
-  // Any other control is being USED — get the note out of the way.
+  // the underlined terms and the info dots have no other job: a click opens or closes the
+  // note. Any other click (a control being used, the map) puts the note away.
   document.addEventListener('click', (e) => {
-    const n = e.target.closest ? e.target.closest('[data-tip]') : null;
-    if (n && n.classList.contains('tip-term')) { if (shown === n) hide(); else show(n, true); return; }
+    if (e.target.closest && e.target.closest('#app-tip')) return;
+    const n = e.target.closest ? e.target.closest('.info-dot, .tip-term[data-tip]') : null;
+    if (n) { e.preventDefault(); e.stopPropagation(); if (shown === n) hide(); else show(n); return; }
     if (shown) hide();
   }, true);
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || !shown) return;
-    if (byKeyboard) { e.stopPropagation(); e.preventDefault(); }   // dismiss the note only; a hover note never eats the key
-    hide();
+    e.stopPropagation(); e.preventDefault();   // Escape closes the note only, not the panel under it
+    hide({ refocus: true });
   }, true);
-  window.addEventListener('scroll', hide, true);
-  window.addEventListener('resize', hide);
+  document.addEventListener('focusin', (e) => { if (shown && e.target !== shown && !tip.contains(e.target)) hide(); });
+  window.addEventListener('scroll', (e) => { if (shown && !tip.contains(e.target)) hide(); }, true);
+  window.addEventListener('resize', () => hide());
+}
+
+/* Every tier label on screen comes from TIERS (config.js): chip titles, the map key and Help. */
+function hydrateTierLabels() {
+  const mk = $('map-key-tiers');
+  if (mk) mk.innerHTML = TIER_ORDER.map(t => `<span title="${esc(TIERS[t].name)} tier"><span class="ldot ${t}"></span>${esc(TIERS[t].range)}</span>`).join('');
 }
 
 /* ============================================================

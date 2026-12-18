@@ -4,11 +4,18 @@
    ============================================================ */
 
 /* ---------- NICC cost model ---------- */
+/* The ranking formula as quoted from the agreement's dispatch clause (C.24(b)(2)) by the
+   project's research brief — the clause text itself is not in the project files, so treat
+   the wording as unverified: a 20-person crew, a 14-hour standard shift, an 8-day
+   assignment, and round-trip air miles at 50 mph. It is a RANKING device only (pay terms
+   differ). The two field names below are historical: `rotation` holds the 14-hour SHIFT
+   and `hoursPerDay` the 8-DAY assignment. Their product (112) is what the formula uses, so
+   swapping the labels changes no number; the names are kept so nothing else moves. */
 export const NICC = {
   crewSize:   20,    // persons
-  speed:      50,    // mph (straight-line air miles assumption)
-  rotation:   14,    // days
-  hoursPerDay: 8,    // hours
+  speed:      50,    // mph, applied to straight-line (air) miles
+  rotation:   14,    // HOURS per standard shift (historical name)
+  hoursPerDay: 8,    // DAYS of the notional assignment (historical name)
   earthRadiusMiles: 3958.8,
   mobBufferHours: 3, // prep/mobilization added to travel time
 };
@@ -44,12 +51,18 @@ export const HYPO_CONFIG = {
 };
 
 /* ---------- Rate tier breakpoints ($/hr) ---------- */
+/* Fixed dollar bands, the SAME in both contract years, so a colour always means the same
+   price (FY2025 and FY2026 can be read on one scale). They are not quantiles of either year
+   and not a contract category. Rates are quoted to the cent, so each band's upper edge is
+   written as the last cent inside it ("$59.50–60.99") instead of an ambiguous "$59.50–61".
+   Every label in the app is generated from this table (2026-11-30, third pass). */
 export const TIERS = {
-  green:  { max: 59.50,    label: 'Under $59.50',  range: '<$59.50',   css: 'green'  },
-  yellow: { max: 61.00,    label: '$59.50 – $61',  range: '$59.50–61', css: 'yellow' },
-  orange: { max: 63.00,    label: '$61 – $63',     range: '$61–63',    css: 'orange' },
-  red:    { max: Infinity, label: '$63+',           range: '$63+',      css: 'red'    },
+  green:  { max: 59.50,    name: 'Green',  label: 'Under $59.50',      range: '<$59.50',      css: 'green'  },
+  yellow: { max: 61.00,    name: 'Yellow', label: '$59.50 to $60.99',  range: '$59.50–60.99', css: 'yellow' },
+  orange: { max: 63.00,    name: 'Orange', label: '$61.00 to $62.99',  range: '$61–62.99',    css: 'orange' },
+  red:    { max: Infinity, name: 'Red',    label: '$63.00 and up',     range: '$63+',         css: 'red'    },
 };
+export const TIER_ORDER = ['green', 'yellow', 'orange', 'red'];
 export const TIER_COLORS = { green: '#2dd47f', yellow: '#eab308', orange: '#f97316', red: '#f05252' };
 
 /* ---------- Contract years ----------
