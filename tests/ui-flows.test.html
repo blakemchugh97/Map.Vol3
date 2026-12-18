@@ -1,0 +1,1025 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>UI flow regression checks — T2C Dispatch Map</title>
+  <style>
+    body { font: 14px/1.5 -apple-system, system-ui, sans-serif; background: #0f1117; color: #f0f4ff; margin: 24px; }
+    h1 { font-size: 18px; }
+    p { color: #8b95aa; max-width: 860px; }
+    #summary { font-weight: 700; margin: 12px 0; }
+    .ok { color: #2dd47f; } .fail { color: #f05252; }
+    ul { list-style: none; padding: 0; } li { padding: 3px 0; border-bottom: 1px solid #2a3347; }
+    code { color: #f59e0b; }
+    iframe { border: 1px solid #2a3347; margin-top: 16px; background: #fff; }
+  </style>
+</head>
+<body>
+  <h1>UI flow regression checks</h1>
+  <p>Loads the real app (<code>../index.html</code>) in the frame below and drives it: incident placement,
+     keyboard list, what-if labelling, planner visibility, layout collisions at three widths, dialogs,
+     year switch. Open through the local server, like the engine tests. Needs the map library (unpkg.com)
+     to be reachable; live feeds are not required.</p>
+  <div id="summary">Booting the app…</div>
+  <ul id="results"></ul>
+  <iframe id="app" src="../index.html" width="1440" height="900" title="App under test"></iframe>
+
+  <script type="module">
+    const frame = document.getElementById('app');
+    const results = [];
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+    const assert = (c, msg) => { if (!c) throw new Error(msg || 'assertion failed'); };
+    const eq = (a, b, msg) => { if (a !== b) throw new Error(`${msg || 'eq'}: ${JSON.stringify(a)} !== ${JSON.stringify(b)}`); };
+    async function test(name, fn) {
+      try { await fn(); results.push({ name, ok: true }); }
+      catch (e) { results.push({ name, ok: false, err: e.message }); }
+    }
+
+    async function boot() {
+      for (let i = 0; i < 200; i++) {            // up to 20 s
+        if (frame.contentWindow && frame.contentWindow.__t2cBooted) return;
+        await sleep(100);
+      }
+      throw new Error('app did not boot in 20 s (map library unreachable?)');
+    }
+
+    async function run() {
+      await boot();
+      const w = frame.contentWindow, d = w.document;
+      const url = (p) => new URL(p, w.location.href).href;
+      // Same module instances the app is running (the module map is keyed by URL).
+      const C = await w.eval(`import('${url('js/config.js')}')`);
+      const M = await w.eval(`import('${url('js/map.js')}')`);
+      const I = await w.eval(`import('${url('js/imsr_live.js')}')`);
+      const S = C.STATE, map = M.getMap();
+      // The app sizes its map ~230 ms after boot and adds markers in timer chunks — wait for
+      // both before driving it, or the first checks would race the app's own start-up.
+      for (let i = 0; i < 100; i++) {
+        let n = 0;
+        map.eachLayer(l => { if (l instanceof w.L.Marker) n++; });
+        if (map.getSize().x > 0 && n > 0) break;
+        await sleep(100);
+      }
+      const $ = (id) => d.getElementById(id);
+      const click = (id) => $(id).click();
+      const key = (k, target = d.body) => target.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true }));
+      const mapClick = (lat, lng) => map.fire('click', { latlng: w.L.latLng(lat, lng) });
+      const crewMarkers = () => { const out = []; map.eachLayer(l => { const h = l.options && l.options.icon && l.options.icon.options && l.options.icon.options.html; if (l instanceof w.L.Marker && h && h.includes('crew-marker')) out.push(l); }); return out; };
+      const toasts = () => [...d.querySelectorAll('.toast span')].map(e => e.textContent);
+      const rect = (e) => e.getBoundingClientRect();
+      const visible = (e) => e && !e.hidden && rect(e).width > 1 && rect(e).height > 1;
+      const hit = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+      const CHROME = ['#pl-bar', '#panel-dock', '#incident-controls', '.stack-top', '.tool-group', '.overlay-group', '.layer-group', '.util-group', '#zone-mode', '#overlay-progress', '#toasts', '#legend', '#map-key'];
+      const collisions = () => {
+        const els = CHROME.map(q => [q, d.querySelector(q)]).filter(([, e]) => visible(e));
+        const out = [];
+        for (let i = 0; i < els.length; i++) for (let j = i + 1; j < els.length; j++) {
+          const [qa, a] = els[i], [qb, b] = els[j];
+          if (a.contains(b) || b.contains(a)) continue;
+          if (hit(rect(a), rect(b))) out.push(`${qa} × ${qb}`);
+        }
+        return out;
+      };
+      const selectByList = (id) => { const s = $('search'); s.value = id; s.dispatchEvent(new w.Event('input')); d.querySelector('.crew-item').click(); s.value = ''; s.dispatchEvent(new w.Event('input')); };
+      // Resize the app's frame. The synthetic `resize` makes the app re-check its breakpoints
+      // now; real resize / media-query events arrive with the next painted frame, which a
+      // background or hidden tab can delay by seconds.
+      const resize = async (wd, ht) => { frame.width = wd; frame.height = ht; await sleep(60); w.dispatchEvent(new w.Event('resize')); await sleep(320); };
+      const reset = async () => {                 // back to a clean browse state
+        if (!$('glossary').hidden) key('Escape');
+        if (S.incidentPin || S.mode === 'incident') click('ic-clear');
+        if (!$('planner-panel').hidden) d.querySelector('#planner-panel [data-pc]').click();
+        if (!$('company-panel').hidden) d.querySelector('#company-panel [data-pc]').click();
+        if ($('search').value) { $('search').value = ''; $('search').dispatchEvent(new w.Event('input')); }
+        if (S.activeOverlay) click('btn-' + S.activeOverlay);
+        if (S.selectedCrew) d.querySelector('#detail-panel [data-pc]').click();
+        if (S.year !== 2026) d.querySelector('.yr-btn[data-year="2026"]').click();
+        if (S.plSlider !== 0) { const sl = $('pl-slider'); sl.value = 0; sl.dispatchEvent(new w.Event('input')); sl.dispatchEvent(new w.Event('change')); }
+        if (S.plKey !== 'none') d.querySelector('.pl-btn[data-pl="none"]').click();
+        d.querySelectorAll('.toast-x').forEach(b => b.click());
+        await sleep(0);
+      };
+
+      /* ---------- boot ---------- */
+      await test('app boots: no error screen, FY2026 field of 880 crews', () => {
+        assert($('error-screen').hidden, 'error screen is hidden');
+        eq(S.year, 2026, 'default year');
+        eq(C.DATA.crews.length, 880, 'crews');
+        eq($('crew-count').textContent, '880 crews', 'list count');
+      });
+
+      /* ---------- incident placement (the click-trap regression) ---------- */
+      await test('incident: armed → crosshair + hint; placed → map back to normal clicking', async () => {
+        await reset();
+        click('btn-incident');
+        eq(S.mode, 'incident', 'armed mode');
+        assert(d.querySelector('.map-wrap').classList.contains('crosshair'), 'crosshair while armed');
+        assert(!$('ic-hint').hidden && /place/.test($('ic-hint').textContent), 'placing hint is shown');
+        mapClick(43.6, -116.2);
+        eq(S.mode, 'browse', 'mode after the pin lands');
+        assert(!d.querySelector('.map-wrap').classList.contains('crosshair'), 'crosshair off after placing');
+        eq(S.incidentPin.lat, 43.6, 'pin lat');
+        assert($('ic-hint').hidden, 'hint hidden once placed');
+        assert(d.querySelectorAll('#incident-panel tbody tr').length > 0, 'ranking table rendered');
+      });
+      await test('incident: clicking a crew dot opens the crew — it does NOT move the incident', () => {
+        const before = { ...S.incidentPin };
+        const m = crewMarkers()[0];
+        assert(m, 'a crew marker is on the map');
+        m.fire('click', { latlng: m.getLatLng() });
+        eq(S.incidentPin.lat, before.lat, 'pin lat unchanged');
+        eq(S.incidentPin.lng, before.lng, 'pin lng unchanged');
+        assert(!$('detail-panel').hidden || !$('ddp-panel').hidden, 'crew panel (or shared-DDP chooser) opened');
+      });
+      await test('incident: Move pin re-arms; Esc cancels the move and keeps the incident; a click moves it', () => {
+        click('ic-move');
+        eq(S.mode, 'incident', 're-armed');
+        assert(/move/.test($('ic-hint').textContent), 'move hint');
+        key('Escape');
+        eq(S.mode, 'browse', 'Esc cancels the move');
+        assert(S.incidentPin && S.incidentPin.lat === 43.6, 'incident survived Esc');
+        click('ic-move');
+        mapClick(40, -110);
+        eq(S.incidentPin.lat, 40, 'pin moved');
+        eq(S.mode, 'browse', 'disarmed again');
+      });
+      await test('incident: card never overlaps the toolbar / settings / dock (1440×900)', () => {
+        eq(collisions().join(', '), '', 'colliding chrome');
+      });
+      await test('incident: map key says the map is narrowed; clearing restores every dot', async () => {
+        assert(/30 lowest-cost/.test($('map-key-note').textContent), 'map-key note');
+        click('ic-clear');
+        eq(S.incidentPin, null, 'pin cleared');
+        assert($('incident-controls').hidden, 'card hidden');
+        assert($('map-key-note').hidden, 'note hidden');
+        eq($('btn-incident').textContent.trim(), 'Drop Incident', 'button label');
+      });
+
+      /* ---------- keyboard / accessibility ---------- */
+      await test('crew list: one tab stop, arrow keys move, Enter opens the crew', async () => {
+        await reset();
+        eq(d.querySelectorAll('.crew-item[tabindex="0"]').length, 1, 'roving tab stop');
+        const first = d.querySelector('.crew-item[tabindex="0"]');
+        first.focus();
+        key('ArrowDown', first);
+        key('ArrowDown', d.activeElement);
+        const id = d.activeElement.dataset.id;
+        assert(id && id !== first.dataset.id, 'focus moved');
+        key('Enter', d.activeElement);
+        eq(S.selectedCrew && S.selectedCrew.id, id, 'selected crew');
+        eq(d.querySelector(`.crew-item[data-id="${id}"]`).getAttribute('aria-selected'), 'true', 'aria-selected');
+      });
+      await test('map markers are not tab stops (the list is the keyboard path)', () => {
+        eq(d.querySelectorAll('.leaflet-marker-icon[tabindex="0"]').length, 0, 'tabbable markers');
+      });
+      await test('toggle buttons expose aria-pressed in step with their state', async () => {
+        d.querySelector('.pl-btn[data-pl="PL3"]').click();
+        await sleep(30);
+        eq(d.querySelector('.pl-btn[data-pl="PL3"]').getAttribute('aria-pressed'), 'true', 'PL3 pressed');
+        eq(d.querySelector('.pl-btn[data-pl="none"]').getAttribute('aria-pressed'), 'false', 'None not pressed');
+        assert(/PL3/.test($('pl-summary-text').textContent), 'settings summary follows the PL');
+        d.querySelector('.pl-btn[data-pl="none"]').click();
+      });
+      await test('help is a real dialog: role, focus moves in, Esc closes, focus returns', async () => {
+        const card = d.querySelector('#glossary .modal-card');
+        eq(card.getAttribute('role'), 'dialog', 'role');
+        $('btn-help').focus();
+        click('btn-help');
+        assert(!$('glossary').hidden, 'open');
+        assert($('glossary').contains(d.activeElement), 'focus is inside the dialog');
+        key('Escape');
+        assert($('glossary').hidden, 'closed by Esc');
+        eq(d.activeElement.id, 'btn-help', 'focus returned to the opener');
+      });
+      await test('help text matches the code: rate-desert sample count, Planner and Compare are documented', () => {
+        const t = $('glossary-body').textContent;
+        assert(!/~6 sub-points/.test(t), 'no stale "~6 sub-points"');
+        assert(new RegExp(`${C.DESERT_CONFIG.samplesPerCell} sub-points`).test(t), 'states the configured sample count');
+        assert(/Planning workspace/.test(t) && /Compare years/.test(t) && /Quick start/.test(t), 'new sections present');
+      });
+
+      /* ---------- what-if labelling + engine fix, through the UI ---------- */
+      await test('radius sim run at a test rate is labelled as a what-if', async () => {
+        await reset();
+        selectByList('T2C216');
+        d.querySelector('.nudge[data-nudge="0.5"]').click();
+        assert(/test rate/.test($('run-zone').textContent), 'button names the test rate');
+        click('run-zone');
+        assert(/What-if/.test($('zone-results').textContent) && /test rate/.test($('zone-results').textContent), 'results carry the what-if note');
+        click('rate-reset');
+        click('run-zone');
+        assert(!/What-if/.test($('zone-results').textContent), 'no what-if note at the contract rate');
+      });
+      await test('rate sensitivity at an UNCHANGED rate shows zero deltas (T2C216, FY2026)', () => {
+        const rt = $('rate-test');
+        rt.value = S.selectedCrew.rate.toFixed(2);
+        rt.dispatchEvent(new w.Event('change'));
+        const cells = [...d.querySelectorAll('#rate-results .result-cell')].map(c => c.textContent.replace(/\s+/g, ' '));
+        assert(cells.some(c => /^0\.0%\s*Δ top-10$/i.test(c.trim())), `Δ top-10 is 0.0% (${cells.join(' | ')})`);
+        assert(cells.some(c => /^0\.0\s*Δ avg rank$/i.test(c.trim())), 'Δ avg rank is 0.0');
+      });
+
+      /* ---------- planner ---------- */
+      await test('planner opens INSIDE the visible dock even with a crew panel open', async () => {
+        click('btn-planner');
+        await sleep(0);
+        const dk = rect($('panel-dock')), p = rect($('planner-panel'));
+        assert(p.top >= dk.top - 1, `planner top (${Math.round(p.top)}) is not above the dock (${Math.round(dk.top)})`);
+        assert(p.top < dk.bottom - 120, `planner top (${Math.round(p.top)}) is well inside the dock (bottom ${Math.round(dk.bottom)})`);
+        click('btn-planner');
+      });
+      await test('moat with no crew selected explains itself instead of doing nothing', async () => {
+        await reset();
+        click('btn-moat');
+        eq(S.activeOverlay, null, 'no overlay started');
+        assert(toasts().some(t => /needs a crew/.test(t)), 'explanatory message shown');
+      });
+      await test('hypothetical rate is held to the $1 floor; planner sweep tab still renders', async () => {
+        await reset();
+        click('btn-hypo');
+        click('hypo-place');
+        mapClick(44.0, -117.0);
+        const r = $('hypo-rate');
+        r.value = '0.5';
+        r.dispatchEvent(new w.Event('change'));
+        eq(S.hypoCrew.rate, 1, 'rate clamped to $1.00');
+        click('btn-planner');
+        d.querySelector('#pl-tools [data-tool="sweep"]').click();
+        assert($('pl-run-sweep') || /No rates to sweep/.test($('planner-panel').textContent), 'sweep tab rendered');
+        click('btn-planner');
+        click('hypo-remove');
+        eq(S.hypoCrew, null, 'hypo removed');
+      });
+
+      /* ---------- IMSR truthfulness ---------- */
+      await test('sit-rep thinning is only selectable when today’s report can drive it', async () => {
+        await reset();
+        const usable = I.isReady() && I.sitrepKeepFraction() != null;
+        const btn = d.querySelector('[data-tmode="sitrep"]');
+        if (!btn) { assert(!I.isReady(), 'no toggle only when IMSR data is not loaded'); return; }
+        btn.click();
+        const active = d.querySelector('.imsr-thin-seg .seg-btn.active').dataset.tmode;
+        if (usable) {
+          eq(active, 'sitrep', 'usable → switches');
+          assert(d.querySelector('.pl-btn').disabled, 'PL presets locked while sit-rep drives thinning');
+          d.querySelector('[data-tmode="pl"]').click();
+        } else {
+          eq(active, 'pl', 'unusable → stays on PL');
+          eq(btn.getAttribute('aria-disabled'), 'true', 'option marked unavailable');
+          assert(/unavailable/i.test($('imsr-thin-readout').textContent), 'reason is shown');
+          assert(!$('pl-bar').classList.contains('imsr-sitrep-active'), 'card is not styled as sit-rep');
+        }
+      });
+
+      /* ---------- filters / year ---------- */
+      await test('list filters: count reads "x of N", Reset clears search + tier + range', async () => {
+        await reset();
+        const s = $('search'); s.value = 'eugene'; s.dispatchEvent(new w.Event('input'));
+        d.querySelector('.stat-chips .chip[data-tier="green"]').click();
+        assert(/ of 880 crews$/.test($('crew-count').textContent), `filtered count (${$('crew-count').textContent})`);
+        assert(!$('filters-reset').hidden, 'Reset offered');
+        eq(d.querySelector('.stat-chips .chip[data-tier="green"]').getAttribute('aria-pressed'), 'true', 'tier chip pressed');
+        click('filters-reset');
+        eq($('crew-count').textContent, '880 crews', 'all crews back');
+        eq(s.value, '', 'search cleared');
+        assert($('filters-reset').hidden, 'Reset hidden again');
+      });
+      await test('empty list explains which filters caused it and offers Reset', async () => {
+        const s = $('search'); s.value = 'zzzz-no-such-crew'; s.dispatchEvent(new w.Event('input'));
+        assert(/No crews match/.test($('crew-list').textContent) && $('list-empty-reset'), 'empty state with Reset');
+        click('list-empty-reset');
+        eq($('crew-count').textContent, '880 crews', 'restored');
+      });
+      await test('year switch keeps the incident, re-ranks it, and says what it cleared', async () => {
+        await reset();
+        selectByList('T2C216');
+        click('btn-incident'); mapClick(43.6, -116.2);
+        const n26 = d.querySelector('#incident-panel .panel-sub').textContent;
+        d.querySelector('.yr-btn[data-year="2025"]').click();
+        eq(S.year, 2025, 'year');
+        assert(S.incidentPin && S.incidentPin.lat === 43.6, 'incident kept');
+        assert(/FY2025/.test(d.querySelector('#incident-panel .panel-sub').textContent) && d.querySelector('#incident-panel .panel-sub').textContent !== n26, 're-ranked on the FY2025 field');
+        eq(S.selectedCrew, null, 'selection cleared');
+        assert(toasts().some(t => /FY2025/.test(t) && /selected crew/.test(t)), 'message names what was cleared');
+        assert(/FY2025/.test($('pl-summary-text').textContent), 'settings summary shows the year');
+        d.querySelector('.yr-btn[data-year="2026"]').click();
+        eq(C.DATA.crews.length, 880, 'back on FY2026');
+      });
+
+      /* ---------- second audit pass (2026-11): state that used to go stale ---------- */
+      const until = async (cond, ms = 30000) => { const t0 = Date.now(); while (!cond() && Date.now() - t0 < ms) await sleep(100); return cond(); };
+      const setPL = (k) => d.querySelector(`.pl-btn[data-pl="${k}"]`).click();
+      const inIncident = (id) => [...d.querySelectorAll('#incident-panel tbody tr')].some(tr => tr.dataset.id === id);
+
+      await test('closing the crew panel during an incident re-ranks the table without that crew (PL3, T2C307)', async () => {
+        await reset();
+        setPL('PL3');
+        selectByList('T2C307');
+        const c = S.selectedCrew;
+        click('btn-incident'); mapClick(c.lat + 0.2, c.lng);
+        assert(inIncident('T2C307'), 'the selected crew is listed (always available as the subject)');
+        d.querySelector('#detail-panel [data-pc]').click();
+        eq(S.selectedCrew, null, 'crew panel closed');
+        assert(!inIncident('T2C307'), 'with no crew selected the PL3-thinned crew is no longer listed');
+        assert(!/is highlighted/.test($('incident-panel').textContent), 'no stale "is highlighted" note');
+        setPL('none');
+      });
+
+      await test('PL wording follows the intensity slider (not just the preset label)', async () => {
+        await reset();
+        const sl = $('pl-slider');
+        sl.value = 100; sl.dispatchEvent(new w.Event('input')); sl.dispatchEvent(new w.Event('change'));
+        assert(/40% of field available/.test($('pl-desc').textContent), `preset line shows the effective share (${$('pl-desc').textContent})`);
+        click('btn-incident'); mapClick(43.6, -116.2);
+        assert(/40% of field available/.test(d.querySelector('#incident-panel .panel-sub').textContent), 'incident subtitle too');
+        sl.value = 0; sl.dispatchEvent(new w.Event('input')); sl.dispatchEvent(new w.Event('change'));
+        eq($('pl-desc').textContent, 'All competitors included', 'back to nominal');
+      });
+
+      await test('a hand-set rate cap survives a year round trip ($70: FY2026 → FY2025 → FY2026)', async () => {
+        await reset();
+        const rmax = $('rate-max');
+        rmax.value = 70; rmax.dispatchEvent(new w.Event('input'));
+        eq(S.rateFilter.max, 70, 'cap set');
+        const capped = $('crew-count').textContent;
+        d.querySelector('.yr-btn[data-year="2025"]').click();
+        eq(S.rateFilter.max, 70, 'the cap carries over as set (one rate axis for both years since 2026-11-29)');
+        eq($('crew-count').textContent, '802 crews', 'and hides nobody in FY2025, whose top rate is $67.15');
+        d.querySelector('.yr-btn[data-year="2026"]').click();
+        eq(S.rateFilter.max, 70, 'cap restored');
+        eq($('crew-count').textContent, capped, 'same filtered count as before the trip');
+        click('filters-reset');
+        eq($('crew-count').textContent, '880 crews', 'reset');
+      });
+
+      await test('fire filter: "Lightning" asks the feed for Natural; no-cause fires ride with Undetermined', async () => {
+        const cb = (c) => d.querySelector(`.ff-cause[data-cause="${c}"]`);
+        const set = (c, on) => { cb(c).checked = on; cb(c).dispatchEvent(new w.Event('change')); };
+        set('Human', false); set('Undetermined', false);
+        assert(/FireCause IN \('Natural', 'Lightning'\)/.test(w.__fireWhere), `lightning-only filter (${w.__fireWhere})`);
+        assert(!/FireCause IS NULL/.test(w.__fireWhere), 'no-cause fires excluded when Undetermined is off');
+        set('Undetermined', true);
+        assert(/'Natural'/.test(w.__fireWhere) && /'Undetermined'/.test(w.__fireWhere) && /FireCause IS NULL/.test(w.__fireWhere), `natural + undetermined + no cause (${w.__fireWhere})`);
+        set('Human', true);
+        assert(!/FireCause/.test(w.__fireWhere), 'all three ticked → no cause condition');
+      });
+
+      await test('radius sim near the border counts US-land points only and says how many were left out (T2C967)', async () => {
+        await reset();
+        selectByList('T2C967');
+        click('run-zone');
+        const txt = $('zone-results').textContent;
+        assert(/37 of 100 sample points fell in the ocean, Canada or Mexico/.test(txt), 'off-land note');
+        assert(/31\.7%/.test(txt), 'top-10 share over land points');
+        assert(/US-land pts/i.test(txt), 'points cell is labelled');
+      });
+
+      await test('radius-sim results follow the hypothetical DDL (re-run when it appears, changes or goes)', async () => {
+        await reset();
+        selectByList('T2C216');
+        click('run-zone');
+        assert(!/HYPO/.test($('zone-results').textContent), 'no hypothetical yet');
+        const c = S.selectedCrew;
+        click('btn-hypo'); click('hypo-place'); mapClick(c.lat + 0.05, c.lng);
+        const r = $('hypo-rate'); r.value = '45'; r.dispatchEvent(new w.Event('change'));
+        eq(S.selectedCrew && S.selectedCrew.id, 'T2C216', 'the real crew is still the one open');
+        assert(/HYPO/.test($('zone-results').textContent), 'results re-ran and list the $45 hypothetical as a threat');
+        click('hypo-remove');
+        assert($('zone-results') && !/HYPO/.test($('zone-results').textContent), 'after removal the results no longer mention it');
+      });
+
+      await test('coverage: "only analyzed crews" with the company cleared does not blank the map', async () => {
+        await reset();
+        click('btn-coverage');
+        const a = $('cov-company-a');
+        a.value = 'Alta Pacific Fire Fighting, LLC'; a.dispatchEvent(new w.Event('change'));
+        d.querySelector('.cov-vis[data-vis="analyzed"], .cov-vis:not([data-vis="all"])').click();
+        await sleep(50);
+        const few = crewMarkers().length;
+        assert(few > 0 && few < 60, `only the analyzed company's dots are shown (${few})`);
+        $('cov-company-a').value = ''; $('cov-company-a').dispatchEvent(new w.Event('change'));
+        // Count over the whole West, not whatever the last test left on screen: the cluster layer
+        // only keeps the dots near the viewport on the map (a zoomed-in view holds ~100), and
+        // re-adds them in timer chunks that a background tab can take seconds over.
+        map.setView([40, -108], 4, { animate: false });
+        assert(await until(() => crewMarkers().length > 300, 15000), `all dots are back once nothing is analyzed (${crewMarkers().length})`);
+        click('btn-coverage');
+      });
+
+      await test('planner scope with TWO companies in Coverage is the subject\'s own company only', async () => {
+        await reset();
+        click('btn-coverage');
+        const pick = (id, v) => { $(id).value = v; $(id).dispatchEvent(new w.Event('change')); };
+        pick('cov-company-a', 'Alta Pacific Fire Fighting, LLC');
+        pick('cov-company-b', 'Dust Busters Plus, LLC');
+        const nA = C.DATA.crews.filter(c => c.company === 'Alta Pacific Fire Fighting, LLC').length;
+        const nB = C.DATA.crews.filter(c => c.company === 'Dust Busters Plus, LLC').length;
+        selectByList('T2C967');                       // an Alta Pacific crew
+        click('btn-planner');
+        d.querySelector('#pl-tools [data-tool="sweep"]').click();
+        d.querySelector('#pl-scenario [data-scn="add"]').click();
+        const txt = $('planner-panel').textContent;
+        assert(new RegExp(`Company scope:\\s*${nA}\\s*crews`).test(txt), `scope is Alta Pacific's ${nA} crews, not ${nA + nB}`);
+        assert(/Dust Busters Plus, LLC.{0,40}treated as competitors/.test(txt.replace(/\s+/g, ' ')), 'the other company is named as competition');
+        assert(new RegExp(`${nA - 1} siblings`).test(txt), `sweep siblings = the ${nA - 1} other Alta Pacific crews`);
+        d.querySelector('#pl-scenario [data-scn="probe"]').click();
+        click('btn-planner');
+        click('btn-coverage');
+      });
+
+      await test('planner results are flagged when the scenario changes after the run', async () => {
+        await reset();
+        click('btn-coverage');
+        $('cov-company-a').value = 'Alta Pacific Fire Fighting, LLC'; $('cov-company-a').dispatchEvent(new w.Event('change'));
+        selectByList('T2C967');
+        click('btn-planner');
+        d.querySelector('#pl-tools [data-tool="sweep"]').click();
+        d.querySelector('#pl-scenario [data-scn="probe"]').click();
+        click('pl-run-sweep');
+        assert(await until(() => $('pl-sweep-results') && /Rate headroom/i.test($('pl-sweep-results').textContent)), 'rate sweep finished');
+        assert(/scenario: Probe/.test($('pl-sweep-results').textContent), 'the result names the scenario it was run under');
+        assert(!/settings changed/.test($('pl-sweep-results').textContent), 'not flagged while nothing changed');
+        d.querySelector('#pl-scenario [data-scn="add"]').click();
+        assert(/settings changed since this run/.test($('pl-sweep-results').textContent), 'flagged after switching to Add');
+        d.querySelector('#pl-scenario [data-scn="probe"]').click();
+        assert(!/settings changed/.test($('pl-sweep-results').textContent), 'flag clears when the scenario matches again');
+        click('btn-planner');
+        click('btn-coverage');
+      });
+
+      /* ---------- hybrid interface (2026-11-15): workspace tabs, home company, year strip, field meter, rate chart, tips ---------- */
+      const D = await w.eval(`import('${url('js/dispatch.js')}')`);
+      const shown = () => [...d.querySelectorAll('#panel-dock > section')].filter(s => !s.hidden && w.getComputedStyle(s).display !== 'none').map(s => s.id).join(',');
+      const tabs = () => [...d.querySelectorAll('.dock-tab')].map(t => t.textContent + (t.getAttribute('aria-selected') === 'true' ? '*' : '')).join(' | ');
+      const tab = (id) => d.querySelector(`.dock-tab[data-dock="${id}"]`);
+
+      await test('workspace: one panel shows at a time; tabs switch; Esc closes the one in front and the previous one returns', async () => {
+        await reset();
+        if (!$('hypo-panel').hidden) d.querySelector('#hypo-panel [data-pc]').click();
+        selectByList('T2C216');
+        eq(shown(), 'detail-panel', 'crew panel shows');
+        assert($('dock-tabs').hidden, 'no tab row for a single panel');
+        click('btn-hypo');
+        eq(shown(), 'hypo-panel', 'the panel just opened is in front, alone');
+        eq(tabs(), 'T2C216 | Hypo DDL*', 'the tab row lists both');
+        tab('detail-panel').click();
+        eq(shown(), 'detail-panel', 'a tab click switches');
+        click('btn-incident'); mapClick(43.6, -116.2);
+        eq(shown(), 'incident-panel', 'the incident list comes to the front');
+        eq(collisions().join(', '), '', 'colliding chrome');
+        d.querySelector('#incident-panel tbody tr').click();
+        eq(shown(), 'detail-panel', 'a crew picked from the incident list opens');
+        $('detail-to-incident').click();
+        eq(shown(), 'incident-panel', 'the rank badge goes back to the incident list');
+        key('Escape');
+        assert(!S.incidentPin, 'Esc closed the panel in front (the incident)');
+        eq(shown(), 'detail-panel', 'the panel used before it is back');
+        key('Escape');
+        eq(S.selectedCrew, null, 'second Esc closed the crew');
+        eq(shown(), 'hypo-panel', 'then the hypothetical tool');
+        key('Escape');
+        eq(shown(), '', 'workspace empty');
+      });
+
+      await test('planner stays in front when another crew is picked (it becomes the subject); the toolbar button brings a hidden planner back', async () => {
+        await reset();
+        selectByList('T2C216');
+        click('btn-planner');
+        eq(shown(), 'planner-panel', 'planner in front');
+        selectByList('T2C967');
+        eq(shown(), 'planner-panel', 'still the planner after picking another crew');
+        assert(/T2C967/.test(d.querySelector('#planner-panel .panel-sub').textContent), 'the planner subject follows the pick');
+        assert(/T2C967/.test(tabs()), 'the crew tab is renamed');
+        tab('detail-panel').click();
+        eq(shown(), 'detail-panel', 'the crew is one tab away');
+        click('btn-planner');
+        eq(shown(), 'planner-panel', 'the Planner button brings the open planner to the front (it does not close it)');
+        click('btn-planner');
+        assert($('planner-panel').hidden, 'pressed again, in front, it closes');
+        eq([...d.querySelectorAll('#pl-tools [data-tool]')].map(b => b.dataset.tool).sort().join(','), 'cushion,finder,redund,sweep', 'four tools: the optimizer is part of the rate sweep now');
+        eq([...d.querySelectorAll('#pl-tools .pl-q')].map(n => n.textContent).join(' | '), 'What should it charge? | Where could it be based? | Does it add new ground?', 'three questions');
+      });
+
+      await test('a hypothetical placed from the planner: the planner stays in front, no other panel opens, and it is edited in place', async () => {
+        await reset();
+        if (!$('hypo-panel').hidden) d.querySelector('#hypo-panel [data-pc]').click();
+        eq(S.hypoCrew, null, 'fixture: no hypothetical yet');
+        click('btn-planner');
+        click('pl-new-hypo');
+        eq(S.mode, 'hypo_placing', 'placement is armed');
+        eq(shown(), 'planner-panel', 'the planner stays in front while placing');
+        assert($('hypo-panel').hidden, 'the Hypothetical DDL panel does not open');
+        assert(/Click the map to place it/.test($('pl-new-hypo').textContent), 'the button says what to do');
+        key('Escape');
+        eq(S.mode, 'browse', 'Esc cancels the placement');
+        assert(!$('planner-panel').hidden && $('hypo-panel').hidden, 'and only that — the planner is still open, nothing else appeared');
+        click('pl-new-hypo');
+        mapClick(44.0, -117.0);
+        eq(shown(), 'planner-panel', 'still the planner once the pin is down');
+        assert($('hypo-panel').hidden, 'still no Hypothetical DDL panel');
+        assert(/hypothetical/i.test(d.querySelector('#planner-panel .panel-sub').textContent), 'the hypothetical is the subject');
+        const r = $('pl-hypo-rate');
+        r.value = '57.25'; r.dispatchEvent(new w.Event('change'));
+        eq(S.hypoCrew.rate, 57.25, 'its rate is set in the planner');
+        assert($('hypo-panel').hidden, 're-rating it does not open the other panel either');
+        click('pl-hypo-remove');
+        eq(S.hypoCrew, null, 'and removed from the planner');
+        d.querySelector('#planner-panel [data-pc]').click();
+      });
+
+      await test('contract year: labelled control in the brand bar next to the crew count; the Field card holds PL only', async () => {
+        await reset();
+        assert($('year-bar').closest('.sidebar-header'), 'year control sits in the sidebar header');
+        eq($('pl-bar').querySelectorAll('.yr-btn').length, 0, 'no year buttons in the Field card');
+        assert(/contract year/i.test(d.querySelector('.year-strip').textContent), 'the strip is labelled');
+        eq($('brand-sub').textContent, '880 crews', 'FY2026 count');
+        d.querySelector('.yr-btn[data-year="2025"]').click();
+        eq($('brand-sub').textContent, '802 crews', 'FY2025 count');
+        assert(/18 crews/.test($('home-card').textContent), `home card follows the year (${$('home-card').textContent.replace(/\s+/g, ' ').trim()})`);
+        eq(d.querySelectorAll('#rate-hist .rh-bin').length, C.RATE_BOUNDS.max - C.RATE_BOUNDS.min, 'rate chart follows the year');
+        d.querySelector('.yr-btn[data-year="2026"]').click();
+      });
+
+      await test('field card: the crews-in-field count equals the engine\'s thinning at every PL', async () => {
+        await reset();
+        eq($('pl-field-n').textContent, '880', 'PL none keeps everyone');
+        for (const k of ['PL2', 'PL3', 'PL4', 'PL5']) {
+          setPL(k);
+          const want = D.thinFieldGlobal(C.DATA.crews, C.effectiveKeepFraction(k)).length;
+          eq(Number($('pl-field-n').textContent), want, `${k} field size`);
+          assert(new RegExp(`^${880 - want} lowest-cost set aside$`).test($('pl-field-out').textContent), `${k} set-aside count (${$('pl-field-out').textContent})`);
+          eq(d.querySelector(`[data-pl-pct="${k}"]`).textContent, Math.round(C.PL_CONFIG[k].keepFraction * 100) + '%', `${k} share label`);
+        }
+        const sl = $('pl-slider');
+        sl.value = 100; sl.dispatchEvent(new w.Event('input'));
+        eq(Number($('pl-field-n').textContent), D.thinFieldGlobal(C.DATA.crews, C.effectiveKeepFraction('PL5', 100)).length, 'previews while the slider is dragged');
+        sl.value = 0; sl.dispatchEvent(new w.Event('input')); sl.dispatchEvent(new w.Event('change'));
+        setPL('none');
+      });
+
+      await test('rate chart: one bar per $1, bars add up to the field, bars outside the selected range fade', async () => {
+        await reset();
+        const bins = () => [...d.querySelectorAll('#rate-hist .rh-bin')];
+        const count = (b) => Number((/· (\d+) crews?/.exec(b.title) || [0, 0])[1]);
+        eq(bins().length, C.RATE_BOUNDS.max - C.RATE_BOUNDS.min, 'one bar per dollar');
+        eq(bins().reduce((a, b) => a + count(b), 0), 880, 'bars add up to the field');
+        eq(bins().filter(b => b.classList.contains('out')).length, 0, 'nothing faded with the full range');
+        d.querySelector('.stat-chips .chip[data-tier="green"]').click();
+        const faded = bins().map((b, i) => [C.RATE_BOUNDS.min + i, b.classList.contains('out')]);
+        assert(faded.filter(([a]) => a >= 60).every(([, out]) => out), 'every bar from $60 up is faded for the green tier');
+        assert(faded.filter(([a]) => a < 59).every(([, out]) => !out), 'bars below $59 stay solid');
+        d.querySelector('.stat-chips .chip[data-tier="green"]').click();
+        assert(bins().some(b => b.classList.contains('home')), 'the home company is marked on the chart');
+      });
+
+      await test('home company: card → company panel; crews are marked; Set as home moves the mark and is remembered', async () => {
+        await reset();
+        const torres = C.DATA.crews.filter(c => c.company === 'Torres Contracting, Inc.');
+        assert(!$('home-card').hidden && /Torres Contracting/.test($('home-card').textContent), 'home card names Torres');
+        $('home-card').click();
+        eq(shown(), 'company-panel', 'company panel opens');
+        eq(d.querySelectorAll('#company-panel .co-crews tbody tr').length, torres.length, 'lists its crews');
+        d.querySelector('#company-panel [data-co="list"]').click();
+        eq($('crew-count').textContent, `${torres.length} of 880 crews`, 'list filtered to the company');
+        assert([...d.querySelectorAll('.crew-item')].every(n => n.classList.contains('home')), 'every listed crew carries the home mark');
+        assert(crewMarkers().length > 0 && crewMarkers().every(m => m.options.icon.options.html.includes(' home')), 'every dot left on the map is ringed');
+        d.querySelector('#company-panel [data-co="list"]').click();
+        eq($('crew-count').textContent, '880 crews', 'filter released');
+        d.querySelector('#company-panel .co-crews tbody tr').click();
+        eq(shown(), 'detail-panel', 'a crew row opens the crew');
+        eq(S.selectedCrew.id, torres.slice().sort((a, b) => a.rate - b.rate || a.rank - b.rank)[0].id, 'the lowest-rate crew is listed first');
+        selectByList('T2C307');
+        d.querySelector('#detail-panel [data-company]').click();
+        assert(/Dust Busters Plus/.test(d.querySelector('#company-panel .panel-title').textContent), 'a crew\'s company name opens that company');
+        d.querySelector('#company-panel [data-co="sethome"]').click();
+        assert(/Dust Busters Plus/.test($('home-card').textContent), 'the home card follows');
+        eq(w.localStorage.getItem('t2c_home_company'), 'dust busters plus', 'remembered');
+        assert(d.querySelector('.crew-item[data-id="T2C307"]').classList.contains('home'), 'the list mark moved');
+        selectByList(torres[0].id);
+        d.querySelector('#detail-panel [data-company]').click();
+        d.querySelector('#company-panel [data-co="sethome"]').click();
+        eq(w.localStorage.getItem('t2c_home_company'), 'torres contracting', 'restored');
+      });
+
+      await test('rate desert keeps the tier colours on the crew dots; the legend can gray them; the moat still grays them', async () => {
+        await reset();
+        const cls = (c) => $('app').classList.contains(c);
+        setPL('PL3');
+        click('btn-desert');
+        assert(cls('markers-on-rate') && !cls('markers-neutral'), 'tier colours kept over the desert');
+        assert(await until(() => $('desert-dots')), 'legend offers the dot switch');
+        assert(/one crew’s own rate/.test($('legend').textContent), 'legend says what a dot means here');
+        d.querySelector('#desert-dots [data-dd="gray"]').click();
+        assert(cls('markers-neutral') && !cls('markers-on-rate'), 'gray on request');
+        d.querySelector('#desert-dots [data-dd="tier"]').click();
+        assert(cls('markers-on-rate') && !cls('markers-neutral'), 'and back');
+        click('btn-desert');
+        assert(!cls('markers-on-rate') && !cls('markers-neutral'), 'normal dots when the overlay is off');
+        selectByList('T2C216');
+        click('btn-moat');
+        assert(cls('markers-neutral') && !cls('markers-on-rate'), 'the moat (a rank surface) still grays the dots');
+        click('btn-moat');
+        setPL('none');
+      });
+
+      await test('help tips: a methodology note on hover and on click of an underlined term; Esc dismisses it; no native tooltip doubles up', async () => {
+        await reset();
+        const tip = $('app-tip');
+        const n = d.querySelectorAll('[data-tip]').length;
+        assert(n >= 8 && n <= 14, `a few controls carry a tip, not every button (${n})`);
+        for (const b of d.querySelectorAll('[data-tip]')) assert(!b.title, `${b.id || b.textContent.trim()} has no native title as well`);
+        const b = $('btn-desert');
+        b.dispatchEvent(new w.PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+        assert(tip.hidden, 'not instantly on hover');
+        assert(await until(() => !tip.hidden, 4000), 'shown after a pause');
+        assert(/15 cheapest crews still available/.test(tip.textContent), 'desert note');
+        eq(b.getAttribute('aria-describedby'), 'app-tip', 'tied to the control for assistive tech');
+        const tr = tip.getBoundingClientRect(), br = b.getBoundingClientRect();
+        assert(tr.top >= br.bottom && tr.right <= w.innerWidth && tr.left >= 0, 'placed under the control, on screen');
+        d.body.dispatchEvent(new w.PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+        assert(tip.hidden, 'gone when the pointer leaves');
+        const term = d.querySelector('.tip-term[data-tip="pl"]');
+        term.click();
+        assert(!tip.hidden && /lowest-rate crews go first/.test(tip.textContent), 'an underlined term opens on click / Enter');
+        selectByList('T2C216');
+        assert(tip.hidden, 'using another control puts the note away');
+        term.click();
+        assert(!tip.hidden, 'open again');
+        key('Escape');
+        assert(tip.hidden, 'Esc dismisses the note');
+        assert(S.selectedCrew, 'and only the note — the crew panel is still open');
+      });
+
+      /* ---------- look: hover, theme tokens, cushion legend (2026-08 audit follow-up) ---------- */
+      await test('unavailable controls keep their resting look under the pointer (Moat with no crew, Sit-rep with no current report, a locked PL preset, any disabled button)', async () => {
+        await reset();
+        eq($('btn-moat').getAttribute('aria-disabled'), 'true', 'Moat is unavailable with no crew selected');
+        // :hover cannot be set from script. Re-issue the app stylesheet with ":hover" spelled as a
+        // class (same specificity, same order, so the cascade is the real one) and put that class
+        // on a control. Transitions are off because a computed style read mid-transition is the old one.
+        const sheet = [...d.styleSheets].find(s => /css\/app\.css/.test(s.href || ''));
+        const forced = d.createElement('style');
+        forced.textContent = [...sheet.cssRules].map(r => r.cssText).join('\n').replace(/:hover/g, '.t2c-hover') + '\n* { transition: none !important; }';
+        d.head.appendChild(forced);
+        const look = (b) => { const s = w.getComputedStyle(b); return [s.color, s.backgroundColor, s.borderTopColor, s.boxShadow, s.textDecorationLine, s.filter].join(' | '); };
+        const hovered = (b) => { b.classList.add('t2c-hover'); const v = look(b); b.classList.remove('t2c-hover'); return v; };
+        const make = (cls, attr) => { const b = d.createElement('button'); b.className = cls; b.textContent = cls; if (attr) b.setAttribute(attr, attr === 'disabled' ? '' : 'true'); d.body.appendChild(b); return b; };
+        // One of each button family that can be unavailable, beside whatever is unavailable on screen now.
+        const made = [['btn', 'disabled'], ['btn', 'aria-disabled'], ['btn btn-primary', 'disabled'], ['btn btn-gold', 'disabled'],
+          ['pl-btn', 'disabled'], ['pl-btn active', 'disabled'], ['seg-btn', 'aria-disabled'], ['btn', null]].map(([cls, attr]) => make(cls, attr));
+        try {
+          const live = made[made.length - 1];
+          assert(hovered(live) !== look(live), 'an available plain button changes under the pointer (so this check can see hover styles)');
+          assert(hovered($('btn-desert')) !== look($('btn-desert')), 'and so does an available toolbar button');
+          // (a control with pointer-events: none can never be under the pointer — a zero-count tier chip — so it is left out)
+          const off = [...d.querySelectorAll('button[disabled], button[aria-disabled="true"]')].filter(b => w.getComputedStyle(b).pointerEvents !== 'none');
+          assert(off.includes($('btn-moat')) && off.length >= made.length, `unavailable controls found (${off.length})`);
+          for (const b of off) eq(hovered(b), look(b), `${b.id || b.className} "${b.textContent.trim().slice(0, 18)}": look under the pointer vs at rest`);
+        } finally { forced.remove(); made.forEach(b => b.remove()); }
+      });
+
+      await test('theme tokens: surface → surface2 → surface3 step the same way in each theme (hover is the furthest from the panel)', () => {
+        const root = d.documentElement, was = root.getAttribute('data-theme');
+        const probe = d.createElement('i'); d.body.appendChild(probe);
+        const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+        const lum = (token) => {
+          probe.style.background = `var(${token})`;
+          const [r, g, b] = w.getComputedStyle(probe).backgroundColor.match(/[\d.]+/g).map(Number);
+          return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+        };
+        try {
+          for (const theme of ['light', 'dark']) {
+            root.setAttribute('data-theme', theme);
+            const s = lum('--surface'), s2 = lum('--surface2'), s3 = lum('--surface3');
+            const dir = theme === 'light' ? -1 : 1;   // darker on a white panel, brighter on a dark one
+            assert((s2 - s) * dir > 0 && (s3 - s2) * dir > 0,
+              `${theme}: luminance ${s.toFixed(3)} → ${s2.toFixed(3)} → ${s3.toFixed(3)} keeps moving away from the panel surface`);
+          }
+        } finally { root.setAttribute('data-theme', was); probe.remove(); }
+      });
+
+      await test('cushion legend: at every point along the bar, the colour shown is the colour the map paints for the $/day the ticks give there', async () => {
+        await reset();
+        selectByList('T2C216');
+        click('btn-planner');
+        d.querySelector('#pl-tools [data-tool="cushion"]').click();
+        const T = Number($('pl-cushion-thin').value);
+        click('pl-run-cushion');
+        assert(await until(() => !$('legend').hidden && /cushion/i.test($('legend').textContent)), 'cushion legend shown');
+        const bar = $('legend').querySelector('.legend-grad'), ticks = [...$('legend').querySelectorAll('.legend-ticks span')];
+        const stops = bar.style.backgroundImage.match(/rgb\([^)]*\)/g).map(c => c.match(/[\d.]+/g).map(Number));   // evenly spaced
+        assert(ticks.length >= 3, `the bar has labelled ticks (${ticks.length})`);
+        // Where each tick points along the bar (0…1) and the $/day it names.
+        const marks = ticks.map((t, i) => ({ el: t, v: Number(t.dataset.v), at: i === 0 ? 0 : i === ticks.length - 1 ? 1 : parseFloat(t.style.left) / 100 }));
+        assert(marks.every((m, i) => Number.isFinite(m.v) && Number.isFinite(m.at) && (i === 0 || (m.v > marks[i - 1].v && m.at > marks[i - 1].at))), 'ticks ascend in value and in position');
+        const colourAt = (p) => { const x = p * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(x)); return stops[i].map((c, k) => c + (stops[i + 1][k] - c) * (x - i)); };
+        const valueAt = (p) => { const i = Math.max(1, marks.findIndex(m => m.at >= p)), a = marks[i - 1], b = marks[i]; return a.v + (b.v - a.v) * (p - a.at) / (b.at - a.at); };
+        for (let k = 0; k <= 64; k++) {
+          const p = k / 64, v = valueAt(p), shown = colourAt(p), painted = M.cushionRGB(v, T);
+          assert(painted.every((c, j) => Math.abs(c - shown[j]) <= 1.5),
+            `${Math.round(p * 100)}% along, the bar reads $${Math.round(v)}/day and shows rgb(${shown.map(Math.round)}); the map paints rgb(${painted.map(Math.round)})`);
+        }
+        // "≤" on the first tick and "+" on the last: the fill is flat beyond both ends.
+        eq(M.cushionRGB(-5 * T, T).join(), stops[0].join(), 'below the first tick');
+        eq(M.cushionRGB(60 * T, T).join(), stops[stops.length - 1].join(), 'beyond the last tick (the safest cells are on the bar)');
+        const br = rect(bar);
+        marks.forEach((m, i) => {
+          const r = rect(m.el), want = br.left + br.width * m.at;
+          const got = i === 0 ? r.left : i === marks.length - 1 ? r.right : (r.left + r.right) / 2;
+          assert(Math.abs(got - want) <= 2, `tick "${m.el.textContent}" is drawn where it points (${Math.round(got - want)} px off)`);
+          if (i) assert(rect(marks[i - 1].el).right <= r.left, `tick "${m.el.textContent}" does not run into the one before it`);
+        });
+      });
+
+      /* ---------- compare by rate ladder (2026-11-29) ---------- */
+      await test('compare: companies by rate ladder is the default; crew IDs are listed as slots; only same-base IDs get a rate colour on the map', async () => {
+        await reset();
+        click('btn-compare');
+        const p = () => $('compare-panel');
+        const coRow = (name) => [...p().querySelectorAll('tr[data-co]')].find(tr => tr.dataset.co === name);
+        assert(/rate ladder, not crew ID/.test(p().querySelector('.panel-sub').textContent), 'the panel says how it compares');
+        eq(p().querySelector('.cmp-tab.active').dataset.ctab, 'companies', 'the ladder tab is the default');
+        const t = coRow('Torres Contracting, Inc.');
+        assert(t && /18 → 26/.test(t.textContent), 'Torres: 18 → 26 crews');
+        assert(/58\.39 → 58\.97/.test(t.textContent) && /65\.68 → 67\.30/.test(t.textContent), `cheapest third and priciest third, each year (${t.textContent.replace(/\s+/g, ' ').trim().slice(0, 160)})`);
+        assert(/IDs re-issued/.test(t.textContent), 'flagged: by crew ID it would read as a far larger change');
+        t.click();
+        assert(p().querySelector('.cmp-ladder-svg .cl-from') && p().querySelector('.cmp-ladder-svg .cl-to'), 'clicking a company opens both ladders');
+        assert(/\$58\.34–\$66\.55/.test(p().querySelector('.cmp-ladder-text').textContent), 'with the range');
+        coRow('Torres Contracting, Inc.').click();
+        assert(!p().querySelector('.cmp-ladder-svg'), 'and closes it again');
+        p().querySelector('[data-ctab="crews"]').click();
+        const n = () => p().querySelectorAll('.cmp-table tbody tr').length;
+        eq(n(), 273, 'crew-ID tab lists the IDs still at the same company and base first');
+        p().querySelector('[data-idf="reassigned"]').click();
+        eq(n(), 448, 're-used IDs');
+        p().querySelector('[data-idf="all"]').click();
+        eq(n(), 721, 'all IDs in both years');
+        p().querySelector('[data-idf="stayed"]').click();
+        p().querySelector('[data-ctab="companies"]').click();
+        let gray = 0, coloured = 0;
+        map.eachLayer(l => { const o = l.options || {}; if (l instanceof w.L.CircleMarker && o.interactive === false) { if (o.radius === 3.5 && o.fillColor === '#94a3b8') gray++; else if (o.radius === 5 && o.fill !== false && /^rgb/.test(o.fillColor || '')) coloured++; } });
+        eq(gray, 448, 're-used IDs are drawn gray, with no rate colour');
+        eq(coloured, 273, 'only IDs at the same base carry a cheaper / pricier colour');
+        click('btn-compare');
+        assert($('compare-panel').hidden, 'compare closed');
+      });
+
+      /* ---------- dots, chart, toolbar (2026-11-29) ---------- */
+      await test('rate chart and slider use ONE axis in both years; tier strip and chips sit with the chart; no floating chips when the sidebar is hidden', async () => {
+        await reset();
+        const axis = () => `$${$('rate-min').min}–$${$('rate-max').max} · ${d.querySelectorAll('#rate-hist .rh-bin').length} bars`;
+        eq(axis(), '$47–$89 · 42 bars', 'FY2026 axis');
+        d.querySelector('.yr-btn[data-year="2025"]').click();
+        eq(axis(), '$47–$89 · 42 bars', 'FY2025 draws on the same axis');
+        eq($('crew-count').textContent, '802 crews', 'nobody filtered out by the wider axis');
+        const bins = [...d.querySelectorAll('#rate-hist .rh-bin')];
+        assert(bins.slice(0, 4).every(b => !b.children.length) && bins.slice(21).every(b => !b.children.length), 'FY2025 has no crew under $51 or from $68 up: those bars are empty, not missing');
+        assert(bins[13].children.length > 0, 'and its crews around $60 are where FY2026\'s are');
+        const strip = [...d.querySelectorAll('#rate-hist .rh-tiers i')];
+        eq(strip.length, 4, 'tier strip: four bands under the bars');
+        assert(Math.abs(parseFloat(strip[0].style.width) - (59.5 - 47) / 42 * 100) < 0.01, `the green band ends at $59.50 (${strip[0].style.width})`);
+        assert(Math.abs(parseFloat(strip[1].style.width) - 1.5 / 42 * 100) < 0.01, 'yellow is $59.50–$61');
+        assert($('stat-chips').closest('.rate-block') === $('rate-hist').closest('.rate-block'), 'tier chips are in the same card as the chart');
+        d.querySelector('.yr-btn[data-year="2026"]').click();
+        eq($('mini-chips'), null, 'the floating tier chips are gone');
+        click('sidebar-toggle');
+        await sleep(450);
+        assert(!S.sidebarOpen, 'sidebar hidden');
+        assert(rect(d.querySelector('.left-col')).left >= rect($('sidebar-toggle')).right - 1, 'the Field card clears the sidebar tab');
+        assert(rect($('pl-bar')).top < 30, 'and sits at the top, where the chips used to be');
+        click('sidebar-toggle');
+        await sleep(450);
+      });
+
+      await test('toolbar: Zones, Wildfires and Alerts form one Layers group; wildfire filters come with the layer; Zones and an analysis overlay swap with a message', async () => {
+        await reset();
+        const ids = (sel) => [...d.querySelectorAll(sel + ' .action-btn')].map(b => b.id).join(',');
+        eq(ids('.layer-group'), 'btn-zones,btn-wildfire,btn-watches', 'Layers group');
+        eq(ids('.overlay-group'), 'btn-moat,btn-coverage,btn-desert,btn-compare', 'analysis overlays');
+        assert($('fire-sub').hidden && !visible($('btn-fire-filters')), 'no filter button while the wildfire layer is off');
+        key('f');
+        assert(S.wildfireOn && !$('fire-sub').hidden && !$('fire-filters').hidden, 'opening the filters turns the layer on');
+        assert(visible($('btn-fire-filters')), 'the Filters button shows with the layer');
+        click('btn-wildfire');
+        assert(!S.wildfireOn && $('fire-sub').hidden && $('fire-filters').hidden, 'layer off → filters closed and put away');
+        click('btn-desert');
+        click('btn-zones');
+        assert(toasts().some(t => /Rate desert was switched off to show Zones/.test(t)), 'says the desert went');
+        assert(await until(() => S.activeOverlay === 'zones'), 'zones on');
+        assert(!$('zone-mode').hidden, 'zone view options show under the toolbar');
+        click('btn-desert');
+        eq(S.activeOverlay, 'desert', 'and back');
+        assert(toasts().some(t => /Zones was switched off to show Rate desert/.test(t)), 'says the zones went');
+        click('btn-desert');
+        eq(collisions().join(', '), '', 'colliding chrome');
+      });
+
+      await test('a click on a fire says the map is narrowed (also under an overlay legend); Wildfires off clears that incident; a pin you dropped stays', async () => {
+        await reset();
+        setPL('PL3');
+        click('btn-desert');                      // an overlay legend replaces the map key
+        click('btn-wildfire');
+        w.__fireClick({ IncidentName: 'Test Ridge', IrwinID: 'T-1' }, 33.6, -109.3);
+        assert(S.incidentPin && S.incidentSource === 'fire', 'fire click starts an incident');
+        assert(toasts().some(t => /Test Ridge fire/.test(t) && /30 lowest-cost crews/.test(t)), 'a message says what just happened');
+        const note = $('map-key-note');
+        assert(!note.closest('#map-key'), 'the note is no longer inside the map key');
+        assert(visible(note) && /Test Ridge/.test(note.textContent) && /30 lowest-cost/.test(note.textContent), 'and is on screen, naming the fire');
+        click('btn-wildfire');
+        eq(S.incidentPin, null, 'turning Wildfires off clears the incident that came from a fire');
+        assert(note.hidden, 'note gone');
+        assert(toasts().some(t => /was cleared with them/.test(t)), 'and says so');
+        click('btn-incident'); mapClick(43.6, -116.2);
+        click('btn-wildfire'); click('btn-wildfire');
+        assert(S.incidentPin && S.incidentSource !== 'fire', 'a pin you dropped yourself is not touched by the wildfire toggle');
+        assert(visible(note) && /incident pin/.test(note.textContent), 'the note covers a dropped pin too');
+        $('view-note-act').click();
+        eq(S.incidentPin, null, 'the note\'s own button clears the incident');
+        click('btn-desert');
+        setPL('none');
+      });
+
+      /* ---------- planner workflow (2026-11-29) ---------- */
+      await test('coverage: adding a hypothetical crew keeps you in Coverage — no Hypo panel, no Planner — and it joins the analysis', async () => {
+        await reset();
+        if (!$('hypo-panel').hidden) d.querySelector('#hypo-panel [data-pc]').click();
+        click('btn-coverage');
+        $('cov-company-a').value = 'Torres Contracting, Inc.'; $('cov-company-a').dispatchEvent(new w.Event('change'));
+        click('cov-add-hypo');
+        eq(S.mode, 'hypo_placing', 'placement is armed');
+        eq(shown(), 'coverage-panel', 'Coverage stays in front');
+        assert(/Click the map to place it/.test($('cov-add-hypo').textContent), 'the button says what to do');
+        mapClick(40.5, -112.0);
+        assert(S.hypoCrew, 'hypothetical placed');
+        eq(shown(), 'coverage-panel', 'still Coverage after the pin lands');
+        assert($('hypo-panel').hidden && $('planner-panel').hidden, 'neither the Hypo panel nor the Planner opened on its own');
+        assert($('cov-hypo').checked, 'the hypothetical is included in the coverage');
+        click('cov-hypo-planner');
+        eq(shown(), 'planner-panel', 'the Planner opens when asked for');
+        assert(/addition to Torres Contracting/.test($('planner-panel').textContent), 'and starts as an addition to that company, not as a new company');
+        assert(/Company scope:\s*26\s*crews/.test($('planner-panel').textContent), 'with the 26 Torres crews as its company');
+        d.querySelector('#pl-scenario [data-scn="probe"]').click();
+        assert(/Competing as a new company/.test($('planner-panel').textContent), 'the choice is one click away');
+        click('pl-hypo-remove');
+        d.querySelector('#planner-panel [data-pc]').click();
+        click('btn-coverage');
+      });
+
+      await test('planner: one question on screen at a time; every tool reachable; settings are one line each', async () => {
+        await reset();
+        selectByList('T2C232');
+        click('btn-planner');
+        const q = (k) => d.querySelector(`#pl-tools .pl-q[data-q="${k}"]`);
+        const views = () => d.querySelector('#pl-tools .pl-views');
+        d.querySelector('#pl-tools [data-tool="sweep"]').click();         // whatever an earlier check left selected
+        eq(q('rate').getAttribute('aria-pressed'), 'true', 'the rate sweep belongs to "What should it charge?"');
+        assert(!views().hidden, 'with its three views offered');
+        eq([...views().querySelectorAll('[data-tool]')].map(b => b.textContent).join(' | '), 'Rate sweep | Margin', 'one rate tool, plus the margin view');
+        assert($('pl-run-sweep') && !$('pl-run-cushion') && !$('pl-run-finder'), 'only the chosen view\'s controls are on screen');
+        const folds = [...d.querySelectorAll('#planner-panel details.pl-fold')];
+        eq(folds.length, 2, 'who it competes as + the test settings');
+        assert(folds.every(f => !f.open), 'both closed to one line');
+        assert(/Competing as a new company/.test(folds[0].textContent) && /Top-10 in ≥ 50% of its map/.test(folds[1].textContent), `each line states what is in force (${folds[1].textContent.trim().slice(0, 90)})`);
+        d.querySelector('#pl-tools [data-tool="cushion"]').click();
+        assert($('pl-run-cushion') && !$('pl-run-sweep'), 'Margin view');
+        q('site').click();
+        assert(views().hidden && $('pl-run-finder'), '"Where could it be based?" shows the finder only');
+        q('overlap').click();
+        assert($('pl-redund-mode'), '"Does it add new ground?" shows redundancy');
+        q('rate').click();
+        assert($('pl-run-cushion'), 'back on the rate question, at the view last used');
+        d.querySelector('#pl-tools [data-tool="sweep"]').click();
+        d.querySelector('#planner-panel [data-pc]').click();
+      });
+
+      await test('planner: says where the crew stands before any tool is run, and warns when the views would be empty', async () => {
+        await reset();
+        selectByList('T2C307');                 // the cheapest crew: top-20 everywhere around it
+        click('btn-planner');
+        const st = () => $('pl-stand');
+        const m = /ranks top-20 in (\d+) of (\d+) map cells/.exec(st() ? st().textContent : '');
+        assert(m, `stated in words (${st() && st().textContent})`);
+        eq(m[1], m[2], 'the cheapest crew in the field is top-20 in every cell of its map');
+        eq(st().dataset.held, m[1], 'the count is on the element too');
+        selectByList('T2C625');                 // $68.56: nowhere near the top 20 at PL none
+        eq(st().dataset.held, '0', 'an expensive crew holds nothing at PL none');
+        assert(/not in the top 20 anywhere/.test(st().textContent) && /rate sweep/.test(st().textContent), 'and the panel says its map is empty and what to run instead');
+        // the count is the one the Margin view itself reports for the same crew and setting
+        selectByList('T2C232');
+        const held = Number(st().dataset.held);
+        assert(held > 0, `T2C232 holds ground (${held} cells)`);
+        d.querySelector('#pl-tools [data-tool="cushion"]').click();
+        click('pl-run-cushion');
+        assert(await until(() => $('pl-cushion-results') && /Held cells \(rank ≤ 20\): \d+/.test($('pl-cushion-results').textContent)), 'margin view finished');
+        const reported = Number(/Held cells \(rank ≤ 20\): (\d+)/.exec($('pl-cushion-results').textContent)[1]);
+        eq(held, reported, 'standing line = held cells the Margin view reports');
+        d.querySelector('#pl-tools [data-tool="sweep"]').click();
+        d.querySelector('#planner-panel [data-pc]').click();
+      });
+
+      /* ---------- one rate tool (2026-11-29): the optimizer's headroom is read off the sweep ---------- */
+      await test('rate sweep reports the rate headroom from its own map; changing the test re-reads it without a re-run; it can look at lower rates', async () => {
+        await reset();
+        selectByList('T2C232');
+        click('btn-planner');
+        d.querySelector('#pl-tools [data-tool="sweep"]').click();
+        d.querySelector('#pl-scenario [data-scn="probe"]').click();
+        d.querySelector('#pl-band [data-band="top10"]').click();
+        eq(d.querySelector('#pl-tools [data-tool="optimizer"]'), null, 'there is no separate optimizer view');
+        click('pl-run-sweep');
+        assert(await until(() => $('pl-sweep-head'), 60000), 'sweep finished');
+        // Recount from the sweep module's own ranks (their equality with the engine's rank is pinned in coverage.test).
+        const SW = await w.eval(`import('${url('js/sweep.js')}')`), PL = await w.eval(`import('${url('js/planner.js')}')`);
+        const crew = S.selectedCrew, crews = C.DATA.crews.filter(c => !c.hypo);
+        const spec = PL.composeScenarioField({ scenario: 'probe', realCrews: crews, scopeCrews: [], replaceIds: new Set(), plKey: S.plKey });
+        const eff = SW.effectiveFieldFor(crew, spec.field, spec.keep);
+        const cells = SW.sweepLattice(crew).map(([la, ln]) => SW.sweepCellRow(crew, la, ln, eff, new Set()));
+        const { rates } = SW.sweepGrid(crew.rate, { minPct: -10, maxPct: 25, step: 0.25 });
+        const steps = SW.runSweep(crew, rates, cells);
+        const share = (st, n) => { let k = 0; for (const r of st.ranks) if (r <= n) k++; return k / cells.length * 100; };
+        const want = (n, pct) => { for (let i = rates.length - 1; i >= 0; i--) if (share(steps[i], n) >= pct) return rates[i]; return null; };
+        const shownHead = () => { const v = $('pl-sweep-head').dataset.headroom; return v === '' ? null : Number(v); };
+        const w10 = want(10, 50);
+        assert(w10 != null && w10 < crew.rate, `fixture: T2C232's top-10 headroom (${w10}) is below its ${crew.rate} rate`);
+        eq(shownHead(), w10, 'headroom = the highest swept rate that is top-10 in ≥ 50% of the map cells');
+        assert(/does not pass at its current rate/.test($('pl-sweep-results').textContent.replace(/\s+/g, ' ')), 'and the panel says it does not pass today');
+        const cur = steps[rates.indexOf(crew.rate)];
+        assert(Math.abs(Number($('pl-sweep-head').dataset.shareNow) - share(cur, 10)) < 0.001, 'top-10 share at the current rate');
+        eq(Math.round(share(cur, 20) / 100 * cells.length), Number($('pl-stand').dataset.held), 'and its top-20 count is the standing line above');
+        assert(d.querySelectorAll('#pl-sweep-results .pl-ratetable tbody tr').length >= 10, 'the rate table is there');
+        // a different test is read off the same finished run
+        d.querySelector('#pl-band [data-band="top20"]').click();
+        assert($('overlay-progress').hidden, 'no re-run started');
+        eq(shownHead(), want(20, 50), 'top-20 headroom from the same sweep');
+        assert(shownHead() >= w10, 'an easier band never lowers the headroom');
+        d.querySelector('#pl-band [data-band="top10"]').click();
+        eq(shownHead(), w10, 'and back');
+        // a crew priced far above the field: nothing in the default band passes → offer to look lower
+        selectByList('T2C625');
+        click('pl-run-sweep');
+        assert(await until(() => $('pl-sweep-head') && /T2C625/.test(d.querySelector('#planner-panel .panel-sub').textContent) && $('pl-sweep-lower'), 60000), 'sweep for the expensive crew finished with no passing rate');
+        eq(shownHead(), null, 'no headroom in the default band');
+        click('pl-sweep-lower');
+        assert(await until(() => $('pl-sweep-head') && /\$51\.4\d/.test($('pl-sweep-results').textContent), 60000), 'it was swept again, down to $51.42');
+        eq($('pl-sweep-min').value, '-25', 'and the band setting now reads 25% below its rate');
+        const sm = $('pl-sweep-min'); sm.value = '-10'; sm.dispatchEvent(new w.Event('change'));
+        d.querySelector('#planner-panel [data-pc]').click();
+      });
+
+      /* ---------- layout at other widths ---------- */
+      await test('tablet width (1024×768): nothing collides, incident + planner + zones all open', async () => {
+        await reset();
+        await resize(1024, 768);
+        eq($('legend').parentElement.id, 'panel-dock', 'legend joins the dock at tablet width');
+        selectByList('T2C216');
+        click('btn-incident'); mapClick(43.6, -116.2);
+        click('btn-planner');
+        await sleep(0);
+        eq(collisions().join(', '), '', 'colliding chrome');
+        click('btn-planner');
+      });
+      await test('phone width (390×800): drawer closed, top controls on screen, panels as a bottom sheet', async () => {
+        await reset();
+        await resize(390, 800);
+        assert(!S.sidebarOpen, 'crew drawer closes when the screen becomes phone-sized');
+        for (const q of ['#sidebar-toggle', '#pl-bar', '#btn-incident', '#btn-tools']) {
+          const r = rect(d.querySelector(q));
+          assert(r.left >= 0 && r.right <= 391 && r.top >= 0, `${q} is on screen (${Math.round(r.left)}–${Math.round(r.right)})`);
+        }
+        assert(!visible($('tool-groups')), 'tools menu closed by default');
+        click('btn-tools');
+        assert(visible($('tool-groups')), 'tools menu opens');
+        const tg = rect($('tool-groups'));
+        assert(tg.left >= 0 && tg.right <= 391, 'tools menu fits the screen');
+        click('btn-tools');
+        click('sidebar-toggle');
+        await sleep(300);
+        assert(S.sidebarOpen && rect($('sidebar')).right <= 391, 'drawer opens within the screen');
+        d.querySelectorAll('.crew-item')[2].click();
+        await sleep(300);
+        assert(!S.sidebarOpen, 'picking a crew closes the drawer');
+        const dk = rect($('panel-dock'));
+        assert(dk.left >= 0 && dk.right <= 391 && dk.bottom <= 801, 'panel sheet is on screen');
+        await resize(1440, 900);
+        eq($('legend').parentElement.id, '', 'legend back in the right column on a wide screen');
+        await reset();
+      });
+    }
+
+    function render(fatal) {
+      const passed = results.filter(r => r.ok).length, failed = results.length - passed;
+      const summary = document.getElementById('summary');
+      summary.textContent = fatal ? `Harness error: ${fatal}` : `${passed}/${results.length} passed${failed ? ` · ${failed} FAILED` : ' · all green'}`;
+      summary.className = fatal || failed ? 'fail' : 'ok';
+      document.getElementById('results').innerHTML = results.map(r =>
+        r.ok ? `<li><span class="ok">✓</span> ${r.name}</li>`
+             : `<li><span class="fail">✗ ${r.name}</span> — <code>${String(r.err).replace(/</g, '&lt;')}</code></li>`).join('');
+      window.__uiFlowSummary = { passed, failed, total: results.length, fatal: fatal || null };
+      console.log(`[ui-flows.test] ${passed}/${results.length} passed; ${failed} failed${fatal ? '; fatal: ' + fatal : ''}`);
+      results.filter(r => !r.ok).forEach(r => console.error(`[ui-flows.test] FAIL ${r.name}: ${r.err}`));
+    }
+    run().then(() => render(null)).catch((e) => { console.error(e); render(e.message); });
+  </script>
+</body>
+</html>

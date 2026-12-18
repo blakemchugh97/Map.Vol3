@@ -14,8 +14,9 @@
 
 import {
   computeRankAtPoint, coverageCompetitiveField, makeRateVariant,
-  generateGridPoints, moatLatticePoints, moatScoreCell, coverageCellKey,
-  isCoverageCompetitive, computeDesertCell, haversine,
+  zoneSamplePoints, moatLatticePoints, moatScoreCell, coverageCellKey,
+  isCoverageCompetitive, computeDesertCell, computeRateDesertHoverStats,
+  desertCellAt, desertSamplePoints, haversine,
 } from './dispatch.js';
 import { MOAT_CONFIG, DESERT_CONFIG, effectiveKeepFraction } from './config.js';
 
@@ -79,6 +80,9 @@ export function bandShareAtPoints(subject, points, field, keep) {
     if (rank <= 20) t20++;
   }
   const n = ranks.length;
+  // No sample points (a placement with no US land inside the radius): shares are 0 and
+  // the rank summaries are null — never NaN, which would read as a number downstream.
+  if (!n) return { n: 0, top5: 0, top10: 0, top20: 0, share: { top5: 0, top10: 0, top20: 0 }, avg_rank: null, median_rank: null };
   const s = [...ranks].sort((a, b) => a - b);
   return {
     n, top5: t5, top10: t10, top20: t20,
@@ -90,10 +94,12 @@ export function bandShareAtPoints(subject, points, field, keep) {
 
 /* One placement × one rate through the exact engine: the subject is a rate/
    location variant of the hypo template (makeRateVariant — the engine's own
-   what-if helper), sampled on the engine's own sunflower grid. */
+   what-if helper), sampled on the SAME points the radius simulation scores
+   (zoneSamplePoints: the engine's sunflower grid, US-land points only), so a
+   placement's band share here equals the crew-detail radius sim's for it. */
 export function evalPlacement(hypoTemplate, lat, lng, rate, spec, radiusMiles) {
   const subject = makeRateVariant(hypoTemplate, rate, { lat, lng });
-  const points = generateGridPoints(lat, lng, radiusMiles);
+  const points = zoneSamplePoints(lat, lng, radiusMiles);
   return { rate, ...bandShareAtPoints(subject, points, spec.field, spec.keep) };
 }
 
@@ -136,17 +142,27 @@ export function headroomFromRows(rows, bandKey, thresholdPct) {
 
 /* ---------- Premium viability (read-only Rate Desert consumer) ----------
    Consumes the EXISTING Rate Desert metric exactly as the overlay computes a
-   cell: computeDesertCell → average rate of the cheapest topN survivors after
-   the desert's own point-local thinning at the current PL. Nothing is
-   re-derived; classification labels reuse DESERT_CONFIG's own thresholds and
-   the overlay's own wording. Always evaluated over the REAL market (the
-   desert is a market-structure view; scenario composition never alters it). */
+   cell: the overlay cell that contains the site (desertCellAt), scored over the
+   overlay's own sub-sample points (desertSamplePoints) by the overlay's own
+   stats fold (computeRateDesertHoverStats) — average rate of the cheapest topN
+   survivors after the desert's point-local thinning at the current PL. So the
+   figure quoted for a site IS the number the Rate Desert overlay shows when you
+   hover that spot. (It used to score the site's single point, which the overlay
+   never does — the two differed by up to ~$2/hr at the same place, enough to
+   flip the class label.) Where the overlay draws no cell (centre off US land /
+   outside its bounds) the site's own point is used and `basis` says so.
+   Nothing is re-derived; class labels reuse DESERT_CONFIG's thresholds and the
+   overlay's wording. Always evaluated over the REAL market (the desert is a
+   market-structure view; scenario composition never alters it). */
 export function premiumViability(lat, lng, realCrews, plKey) {
-  const avg = computeDesertCell(lat, lng, realCrews, effectiveKeepFraction(plKey));
+  const keep = effectiveKeepFraction(plKey);
+  const cell = desertCellAt(lat, lng);
+  const stats = cell ? computeRateDesertHoverStats(desertSamplePoints(cell.latS, cell.lngW), realCrews, keep) : null;
+  const avg = stats ? stats.avg : computeDesertCell(lat, lng, realCrews, keep);
   if (avg == null) return null;
   const klass = avg >= DESERT_CONFIG.highRate ? 'strong rate desert'
     : avg <= DESERT_CONFIG.lowRate ? 'cheap field dominates' : 'mixed';
-  return { avg, klass, topN: DESERT_CONFIG.topN };
+  return { avg, klass, topN: DESERT_CONFIG.topN, basis: stats ? 'cell' : 'point' };
 }
 
 /* ---------- Candidate DDL pool (approved: unique real crew DDP sites) ----------
@@ -212,7 +228,9 @@ export function redundancyFold(hypoCells, companyCellsList) {
   }
   return {
     hypoCompetitiveCells: hypoComp.length, overlap, newReach, improves,
-    pctNew: hypoComp.length ? newReach / hypoComp.length * 100 : 0,
+    // null = the subject is top-20 nowhere on the lattice: "share of its footprint that is
+    // new" is undefined then — it is NOT 0% new (which read as "fully overlapped").
+    pctNew: hypoComp.length ? newReach / hypoComp.length * 100 : null,
     companyCompetitiveCells: companyBest.size,
     band: MOAT_CONFIG.bandOuter,
   };

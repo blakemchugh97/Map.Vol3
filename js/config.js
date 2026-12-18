@@ -75,6 +75,15 @@ export const ZONE_SIM = {
   minRadius: 50,
   maxRadius: 800,
   points: 100,
+  // Count only sample points on US land. The sunflower grid fills the whole disc, so for
+  // a coastal / border crew a share of the points fell in the Pacific, Canada or Mexico —
+  // places no dispatch can happen, and where the crew looks strong only because inland
+  // competitors are far away (FY2026 at 200 mi: 605 of 880 crews had such points, ~21 of
+  // 100 on average; worst case top-10 54% → 32% on land). The moat, coverage, cushion and
+  // sweep cells were already cut to US land; this brings the radius simulation and the
+  // planner's optimizer / finder onto the same domain. Set false to restore the old
+  // whole-disc sampling.
+  landMask: true,
   threatThreshold: 0.30, // crew must beat selected in >=30% of points to be a "threat"
   maxThreats: 8,
   sampleDotsOnMap: 20,
@@ -139,7 +148,10 @@ export const MOAT_CONFIG = {
 // Tighter low/high band ($58-$64) gives contrast around the ~$61 median.
 export const DESERT_CONFIG = {
   cellDegrees:    1.0,    // ~70mi cells (coarser, but sub-sampled)
-  samplesPerCell: 6,      // sampled incident points per cell, then averaged
+  samplesPerCell: 4,      // sampled incident points per cell (a 2×2 sub-grid), then averaged.
+                          //   Was "6", but the sampler lays out round(√n)² points, so 6 always
+                          //   produced 2×2 = 4 — the legend/glossary over-stated it. 4 is the
+                          //   SAME computation, now labelled truthfully.
   topN:           15,     // avg rate of cheapest N survivors
   lowRate:        58,     // <= this: cheap field dominates (teal)
   highRate:       64,     // >= this: strong rate desert (orange)
@@ -335,6 +347,13 @@ export function applyPlSliderToFiltering(baseKeepFraction, sliderValue = STATE.p
 let _keepFractionOverride = null;
 export function setKeepFractionOverride(fn) {
   _keepFractionOverride = (typeof fn === 'function') ? fn : null;
+}
+
+/* Plain words for an EFFECTIVE keep-fraction (preset × intensity slider, or the sit-rep
+   value). Labels that quoted the preset's own text ("~70% of field available") were wrong
+   whenever the intensity slider or sit-rep thinning had moved the real figure. */
+export function keepLabel(keepFraction) {
+  return keepFraction >= 1 ? 'All competitors included' : `~${Math.round(keepFraction * 100)}% of field available`;
 }
 
 /* Effective keepFraction for a PL key, given the current slider state. */

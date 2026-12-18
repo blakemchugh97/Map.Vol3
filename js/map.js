@@ -6,12 +6,12 @@
 import {
   MAP_CONFIG, ZONE_STYLE, MOAT_CONFIG, DESERT_CONFIG, PL_CONFIG, STATE,
   WILDFIRE_CONFIG, ACTIVE_INCIDENTS_CONFIG, WATCHES_CONFIG, ARCGIS_OVERLAY_CONFIG,
-  effectiveKeepFraction,
+  effectiveKeepFraction, keepLabel,
 } from './config.js';
 import {
-  haversine, computeRankAtPoint, bandScore, computeRateDesertHoverStats, isUSLand, runChunked,
+  computeRankAtPoint, bandScore, computeRateDesertHoverStats, isUSLand, runChunked,
   moatLatticePoints, moatScoreCell, aggregateCoverageCells, coverageCellKey, classifyDuoCell,
-  coverageCompetitiveField,
+  coverageCompetitiveField, desertSamplePoints, desertCellHasLand,
 } from './dispatch.js';
 
 let map, tileLayer, darkBasemapLayer = null, handlers = {};
@@ -34,6 +34,7 @@ function baseStyleFor(key) {
 let overlayCells = null;     // L.layerGroup for moat/desert
 let sampleDots = null;       // L.layerGroup for zone-sim dots
 let plannerSites = null;     // L.layerGroup for Planning-workspace candidate markers
+let plannerSitesRenderer = null;
 let overlayJob = null;       // active chunked job (cancel handle)
 let coverageHighlight = null, coverageHighlightRenderer = null; // hovered-crew footprint outline
 
@@ -45,8 +46,6 @@ const desertCache = {};      // `${year}|${plKey}|${plSlider}` -> cells
 const coverageCache = {};    // `${year}|${crewId}|${plKey}|${plSlider}|${sig}` -> footprint cells
 
 /* ---------- helpers ---------- */
-const ddpKey = (c) => `${c.lat.toFixed(4)},${c.lng.toFixed(4)}`;
-
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
 function rgb(r, g, b) { return `rgb(${Math.round(r)},${Math.round(g)},${Math.round(b)})`; }
@@ -81,6 +80,11 @@ export function initMap(h) {
   tileLayer = L.tileLayer(MAP_CONFIG.tiles.light, {
     pane: 'basemap', attribution: MAP_CONFIG.tileAttribution, subdomains: 'abcd', maxZoom: 19,
   });
+  // Offline / blocked tile host: the map is a blank canvas with dots on it and nothing says
+  // why. Report it (ui.js shows one note); a handful of failures, not a single stray 404.
+  let tileErrors = 0;
+  tileLayer.on('tileerror', () => { if (++tileErrors === 4) layerStatus('basemap', 'error'); });
+  tileLayer.on('tileload', () => { tileErrors = 0; });
   setTheme(STATE.theme);   // sync basemap to theme immediately (light→topo, dark→vector)
 
   // Subtle, fixed-opacity ArcGIS transportation overlay (esri-leaflet), drawn just
@@ -94,6 +98,13 @@ export function initMap(h) {
   overlayCells = L.layerGroup().addTo(map);
   sampleDots = L.layerGroup().addTo(map);
   plannerSites = L.layerGroup().addTo(map);   // planner candidate-site markers (Planning workspace)
+  // Their own SVG pane above the analysis-cell canvas. Drawn into the shared canvas, any
+  // overlay switched on after a finder run painted its cells over the dots: tinted, showing
+  // the cell's tooltip instead of the site's, and no longer clickable. An SVG pane only
+  // catches the pointer on the dots themselves, so the cells beneath stay hoverable.
+  const sitePane = map.createPane('plannerSites');
+  sitePane.style.zIndex = 460;
+  plannerSitesRenderer = L.svg({ pane: 'plannerSites' });
   // Dedicated pane above the overlay canvas for the coverage hover-highlight, so a
   // single crew's footprint draws cleanly on top of the blended cells.
   const hlPane = map.createPane('coverageHighlight');
@@ -106,18 +117,61 @@ export function initMap(h) {
 
 export function getMap() { return map; }
 
+/* Tell ui.js what a live layer is doing ('loading' | 'loaded' | 'error') so the toolbar can
+   show it. Never throws into Leaflet's event loop. */
+function layerStatus(kind, status) {
+  try { if (handlers.onLayerStatus) handlers.onLayerStatus(kind, status); } catch (e) { console.warn('[layer-status]', e); }
+}
+/* Several feeds can share one toolbar button (the wildfire button shows two). Their states
+   are combined: 'error' if any feed last failed, else 'loading' if any is loading, else
+   'loaded' — so one feed finishing no longer clears the other's error mark or spinner. */
+const feedStates = {};   // kind -> Map(layer -> state)
+function watchLayerStatus(layer, kind) {
+  const states = feedStates[kind] || (feedStates[kind] = new Map());
+  const report = (state) => {
+    states.set(layer, state);
+    const all = [...states.values()];
+    if (state === 'error') layerStatus(kind, 'error');   // announce each failure
+    layerStatus(kind, all.includes('error') ? 'error-held' : all.includes('loading') ? 'loading' : 'loaded');
+  };
+  layer.on('loading', () => report('loading'));
+  layer.on('load', () => report('loaded'));
+  layer.on('requesterror', () => report('error'));
+}
+
 // Dark basemap = ArcGIS "World Navigation Map (Dark)" item (MAP_CONFIG.tiles.dark, an
 // item id) — an Esri vector basemap STYLE loaded via esri-leaflet-vector (+ maplibre-gl).
 // vectorTileLayer() accepts the item id and resolves it to that dark style. Built lazily
 // on first dark switch and pinned to the low-z 'basemap' pane. Guarded: if the vector
 // plugin is missing/blocked, return null so setTheme() falls back to the topo raster
 // instead of crashing or blanking the map.
+function webglAvailable() {
+  try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); }
+  catch (e) { return false; }
+}
 function makeDarkBasemap() {
-  if (!(window.L && L.esri && L.esri.Vector && typeof L.esri.Vector.vectorTileLayer === 'function')) {
-    console.warn('[basemap] esri-leaflet-vector unavailable — dark theme falls back to World Topo');
+  // The dark basemap needs the vector plugin AND a working WebGL context (maplibre-gl).
+  if (!(window.L && L.esri && L.esri.Vector && typeof L.esri.Vector.vectorTileLayer === 'function') || !webglAvailable()) {
+    console.warn('[basemap] esri-leaflet-vector / WebGL unavailable — dark theme falls back to World Topo');
     return null;
   }
-  return L.esri.Vector.vectorTileLayer(MAP_CONFIG.tiles.dark, { pane: 'basemap' });
+  const layer = L.esri.Vector.vectorTileLayer(MAP_CONFIG.tiles.dark, { pane: 'basemap' });
+  // esri-leaflet-vector 4.2.3's onRemove() dereferences its inner GL layer, which only
+  // exists once the style has loaded. Removing the layer before that (theme toggled twice
+  // quickly, or the style never loaded) threw inside Leaflet and left the map with NO
+  // basemap in either theme until reload.
+  const origOnRemove = layer.onRemove;
+  layer.onRemove = function (m) { if (this._maplibreGL) origOnRemove.call(this, m); else this.off('ready'); };
+  // Style failed to load (arcgis.com unreachable / blocked): put the topo basemap back
+  // instead of leaving a blank map, and let the next dark switch try again.
+  layer.on('load-error', () => {
+    console.warn('[basemap] dark vector style failed to load — falling back to World Topo');
+    layerStatus('basemap', 'error');
+    if (map.hasLayer(layer)) map.removeLayer(layer);
+    if (darkBasemapLayer === layer) darkBasemapLayer = null;
+    if (tileLayer && !map.hasLayer(tileLayer)) { tileLayer.addTo(map); if (tileLayer.bringToBack) tileLayer.bringToBack(); }
+  });
+  return layer;
 }
 
 // Swap the active basemap to match the theme: light/default → World Topo raster,
@@ -141,7 +195,10 @@ export function setTheme(theme) {
    styled with a fixed, subtle opacity (0.25 = 75% transparent). Drawn above the
    basemap and beneath the analytic overlays/markers. World Topo is the default
    basemap now (MAP_CONFIG.tiles.light) — not an overlay. */
+const esriReady = () => !!(window.L && L.esri && typeof L.esri.featureLayer === 'function');
 function addArcgisOverlay() {
+  // Decorative only — a missing esri-leaflet must never take the whole app down at boot.
+  if (!esriReady()) { console.warn('[roads] esri-leaflet unavailable — road overlay skipped'); return; }
   const cfg = ARCGIS_OVERLAY_CONFIG;
   L.esri.featureLayer({
     url: cfg.roads.url,
@@ -153,9 +210,26 @@ function addArcgisOverlay() {
 /* ============================================================
    Crew markers + clustering
    ============================================================ */
+/* Home-company ring: ui.js supplies the test (a crew → is it one of "ours"?). Display only. */
+let homeTest = null;
+export function setHomeTest(fn) {
+  homeTest = fn;
+  for (const key in markersByKey) {
+    const rec = markersByKey[key];
+    rec.marker.setIcon(makeIcon(rec._visCrews || rec.crews, key === selectedMarkerKey));
+  }
+}
+/* Frame a set of crews (the company panel's "show on map"). */
+export function fitToCrews(crews) {
+  if (!map || !crews || !crews.length) return;
+  const sz = map.getSize();
+  if (!sz.x || !sz.y) return;
+  map.fitBounds(L.latLngBounds(crews.map(c => [c.lat, c.lng])).pad(0.15), { animate: true, maxZoom: 9 });
+}
+
 function makeIcon(group, selected) {
   const cheapest = group.reduce((a, b) => (a.rank <= b.rank ? a : b));
-  const sel = selected ? ' selected' : '';
+  const sel = (selected ? ' selected' : '') + (homeTest && group.some(homeTest) ? ' home' : '');
   // No numeric count badge — shared DDPs are revealed via the click panel,
   // keeping the map marker clean. Slightly smaller than before (was 16px).
   const size = 12;
@@ -192,15 +266,51 @@ export function buildMarkers(crews, ddpGroups, clusterRadius) {
   for (const key in ddpGroups) {
     const group = ddpGroups[key];
     const c0 = group[0];
-    const marker = L.marker([c0.lat, c0.lng], { icon: makeIcon(group, false) });
+    // keyboard:false — 400+ unnamed dots used to sit in the tab order ahead of every map
+    // control. Every crew is reachable by keyboard through the sidebar list instead.
+    const marker = L.marker([c0.lat, c0.lng], { icon: makeIcon(group, false), keyboard: false });
     marker.on('click', () => {
-      if (handlers.onMarkerClick) handlers.onMarkerClick(group, key);
+      if (handlers.onMarkerClick) handlers.onMarkerClick(crewsUnderDot(rec), key);
     });
-    markersByKey[key] = { marker, crews: group, key };
+    const rec = { marker, crews: group, key };
+    // Hover label: which crew(s) this dot is, without having to click it. Built lazily at
+    // open time from the crews currently visible at this DDP (filters can hide some).
+    marker.bindTooltip(() => markerTip(rec._visCrews || rec.crews), { direction: 'top', offset: [0, -6], className: 'cell-tip' });
+    markersByKey[key] = rec;
     group.forEach(c => { crewKeyById[c.id] = key; });
     clusterGroup.addLayer(marker);
   }
-  map.addLayer(clusterGroup);
+  if (!compareLayer) map.addLayer(clusterGroup);   // compare mode replaces the crew dots with its delta layer
+}
+
+/* The crews a click on this dot should offer: its own home base, PLUS any other visible
+   dot that is both next door on the ground (≤ 400 m) and drawn on top of it at this zoom
+   (≤ 5 px). Some home bases are yards apart (FY2026: 4 crews at 43.8836,-117.0055 and 3 more
+   72 ft away) — one dot hid the other at every zoom, so those crews could not be opened
+   from the map at all. An isolated dot returns its own group unchanged. */
+function crewsUnderDot(rec) {
+  if (!map || !clusterGroup) return rec.crews;
+  const here = rec.marker.getLatLng(), p = map.latLngToContainerPoint(here);
+  let out = null;
+  for (const k in markersByKey) {
+    const o = markersByKey[k];
+    if (o === rec || !clusterGroup.hasLayer(o.marker)) continue;
+    const ll = o.marker.getLatLng();
+    if (Math.abs(ll.lat - here.lat) > 0.01 || Math.abs(ll.lng - here.lng) > 0.01) continue;   // cheap reject
+    const q = map.latLngToContainerPoint(ll);
+    if (Math.abs(q.x - p.x) > 5 || Math.abs(q.y - p.y) > 5 || map.distance(here, ll) > 400) continue;
+    (out || (out = (rec._visCrews || rec.crews).slice())).push(...(o._visCrews || o.crews));
+  }
+  return out || rec.crews;
+}
+
+const escHtml = (v) => String(v).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+function markerTip(crews) {
+  const cheapest = crews.reduce((a, b) => (a.rank <= b.rank ? a : b));
+  const rate = `$${(+cheapest.rate).toFixed(2)}/hr`;
+  if (crews.length === 1) return `<b>${escHtml(cheapest.id)}</b> · ${rate} · rate rank #${cheapest.rank}<br>${escHtml(cheapest.company)}`;
+  const companies = new Set(crews.map((c) => c.company)).size;
+  return `<b>${crews.length} crews</b> at this home base · from ${rate}<br>${companies === 1 ? escHtml(cheapest.company) : companies + ' companies'} — click to choose`;
 }
 
 /* Filter visible markers: visibleIds = Set of crew ids that pass filters.
@@ -233,27 +343,39 @@ export function setClusterRadius(px, visibleIds) {
 
 export function highlightCrew(crew) {
   if (!crew) return clearHighlight();
-  highlightCrewKey(crewKeyById[crew.id]);
+  // Only ring a dot that really holds this crew: after a cluster-radius rebuild the lookup
+  // could still point a moved hypothetical at the real-crew dot it once shared.
+  const key = crewKeyById[crew.id], rec = markersByKey[key];
+  highlightCrewKey(rec && rec.crews.some((c) => c.id === crew.id) ? key : undefined);
 }
 function highlightCrewKey(key) {
   if (selectedMarkerKey && markersByKey[selectedMarkerKey]) {
     const prev = markersByKey[selectedMarkerKey];
     prev.marker.setIcon(makeIcon(prev._visCrews || prev.crews, false));
+    prev.marker.setZIndexOffset(0);
   }
   selectedMarkerKey = key;
   const rec = markersByKey[key];
-  if (rec) rec.marker.setIcon(makeIcon(rec._visCrews || rec.crews, true));
+  if (rec) {
+    rec.marker.setIcon(makeIcon(rec._visCrews || rec.crews, true));
+    rec.marker.setZIndexOffset(1000);   // the selected dot sits above its neighbours (the CSS z-index on the inner div could not do this)
+  }
 }
 export function clearHighlight() {
   if (selectedMarkerKey && markersByKey[selectedMarkerKey]) {
     const rec = markersByKey[selectedMarkerKey];
     rec.marker.setIcon(makeIcon(rec._visCrews || rec.crews, false));
+    rec.marker.setZIndexOffset(0);
   }
   selectedMarkerKey = null;
 }
 
 export function flyToCrew(crew) {
   if (!crew) return;
+  // A map with no size yet (the instant after boot, or a hidden pane) makes flyTo throw
+  // "Invalid LatLng (NaN, NaN)" — which aborted the whole crew selection. Jump instead.
+  const sz = map.getSize();
+  if (!sz.x || !sz.y) { map.setView([crew.lat, crew.lng], Math.max(map.getZoom(), 8), { animate: false }); return; }
   map.flyTo([crew.lat, crew.lng], Math.max(map.getZoom(), 8), { duration: 0.6 });
 }
 export function panTo(lat, lng) { map.panTo([lat, lng]); }
@@ -264,7 +386,15 @@ export function panTo(lat, lng) { map.panTo([lat, lng]); }
 export function setIncidentPin(lat, lng) {
   if (incidentMarker) map.removeLayer(incidentMarker);
   const icon = L.divIcon({ className: '', html: '<div class="incident-marker"></div>', iconSize: [20, 20], iconAnchor: [10, 18] });
-  incidentMarker = L.marker([lat, lng], { icon, zIndexOffset: 1000 }).addTo(map);
+  incidentMarker = L.marker([lat, lng], {
+    icon, zIndexOffset: 1000, draggable: true, keyboard: false,
+    title: 'Incident pin — drag to move it', alt: 'Incident pin',
+  }).addTo(map);
+  // Dragging the pin is the direct way to try another location: re-rank where it lands.
+  incidentMarker.on('dragend', () => {
+    const ll = incidentMarker.getLatLng();
+    if (handlers.onIncidentDrag) handlers.onIncidentDrag(ll.lat, ll.lng);
+  });
 }
 export function clearIncidentPin() {
   if (incidentMarker) { map.removeLayer(incidentMarker); incidentMarker = null; }
@@ -276,6 +406,7 @@ export function setIncidentRadius(lat, lng, miles) {
   incidentCircle = L.circle([lat, lng], {
     radius: miles * 1609.34, color: '#f59e0b', weight: 1.5, opacity: 0.7,
     fillColor: '#f59e0b', fillOpacity: 0.06,
+    interactive: false,   // like the zone-analysis ring: never block cell tooltips / zone + map clicks beneath it
   }).addTo(map);
 }
 
@@ -305,7 +436,7 @@ export function clearRadiusCircle() {
 export function setHypoPin(lat, lng) {
   if (hypoMarker) map.removeLayer(hypoMarker);
   const icon = L.divIcon({ className: '', html: '<div class="hypo-marker">H</div>', iconSize: [22, 22], iconAnchor: [11, 11] });
-  hypoMarker = L.marker([lat, lng], { icon, zIndexOffset: 1100 }).addTo(map);
+  hypoMarker = L.marker([lat, lng], { icon, zIndexOffset: 1100, title: 'Hypothetical DDL — click to open its panel', alt: 'Hypothetical DDL' }).addTo(map);
   hypoMarker.on('click', (e) => {
     L.DomEvent.stopPropagation(e);
     if (handlers.onHypoMarkerClick) handlers.onHypoMarkerClick();
@@ -353,7 +484,9 @@ export function showZones(geojson, { keyOf, statsFor, styleOf = null }) {
       layer.on('mouseout',  () => { if (key !== activeZoneKey) setKeyStyle(key, restStyle()); });
       layer.on('click', (e) => {
         L.DomEvent.stopPropagation(e);
-        if (handlers.onZoneClick) handlers.onZoneClick(feature.properties, stats, layer, key);
+        // e.latlng goes along: zone polygons blanket the whole US, so while the user is
+        // dropping an incident / placing the hypo the UI must treat this as a map click.
+        if (handlers.onZoneClick) handlers.onZoneClick(feature.properties, stats, layer, key, e.latlng);
       });
     },
   }).addTo(map);
@@ -375,7 +508,12 @@ export function setActiveZone(key) {
   if (activeZoneKey) setKeyStyle(activeZoneKey, baseStyleFor(activeZoneKey));
   if (zonesByKey[key]) { setKeyStyle(key, ZONE_STYLE.active); activeZoneKey = key; }
 }
-export function bindZonePopup(layer, html) { layer.bindPopup(html, { className: 'zone-popup', maxWidth: 280 }).openPopup(); }
+// Open at the clicked point (latlng) — without it Leaflet opens at the polygon's centre
+// and auto-pans the map there, which for a GACC region can be hundreds of miles away.
+export function bindZonePopup(layer, html, latlng = null) {
+  layer.bindPopup(html, { className: 'zone-popup', maxWidth: 280 });
+  if (latlng) layer.openPopup(latlng); else layer.openPopup();
+}
 
 /* ============================================================
    Moat overlay
@@ -421,17 +559,25 @@ export function focusMoat(crew) {
   map.fitBounds([[crew.lat - dLat, crew.lng - dLng], [crew.lat + dLat, crew.lng + dLng]], { animate: true });
 }
 
-export function showMoat(selectedCrew, allCrews, plKey, { onProgress, onDone } = {}) {
+export function showMoat(selectedCrew, allCrews, plKey, { onProgress, onDone, focus = true } = {}) {
   cancelOverlayJob();
   clearOverlayCells();
-  focusMoat(selectedCrew);
+  // Frame the disc when the moat is switched on or moves to another crew — NOT on a
+  // recompute for a PL / intensity / hypothetical change, which used to snap the view back
+  // every time and made it impossible to watch one area across settings.
+  if (focus) focusMoat(selectedCrew);
   // Cache key includes the fine-tune slider so changing it never serves stale cells.
   const cacheKey = `${STATE.year}|${selectedCrew.id}|${plKey}|${STATE.plSlider}`;
-  if (moatCache[cacheKey]) { drawCells(moatCache[cacheKey]); onDone && onDone(); return; }
+  if (moatCache[cacheKey]) {
+    drawCells(moatCache[cacheKey]);
+    lastMoatRun = { cacheKey, crewId: selectedCrew.id, cells: moatCache[cacheKey] };
+    onDone && onDone();
+    return;
+  }
 
   const keepFraction = effectiveKeepFraction(plKey);
   const step = MOAT_CONFIG.cellDegrees;
-  const plLabel = (PL_CONFIG[plKey] || PL_CONFIG.none).label;
+  const plLabel = keepLabel(keepFraction);   // the EFFECTIVE availability (preset × intensity, or sit-rep) — not the preset's own text
   // Source cells from the shared land-masked lattice so the single-crew moat cuts
   // off at the coastline / Canada-Mexico border, matching the company coverage moat.
   const cells = moatLatticePoints(selectedCrew, MOAT_CONFIG, { landMask: true });
@@ -440,21 +586,219 @@ export function showMoat(selectedCrew, allCrews, plKey, { onProgress, onDone } =
     const ro = computeRankAtPoint(selectedCrew, lat, lng, allCrews, keepFraction);
     const { color, opacity } = bandMoatColor(bandScore(ro.rank));
     const tip =
-      `<b>${selectedCrew.id}</b> · rank <b>#${ro.rank}</b> of ${ro.fieldSize} · ${plLabel}<br>` +
+      `<b>${escHtml(selectedCrew.id)}</b> · rank <b>#${ro.rank}</b> of ${ro.fieldSize} · ${plLabel}<br>` +
       `<span style="opacity:.9">${bandBucket(ro.rank)}</span><br>` +
-      `${selectedCrew.id} cost: ${money(ro.myCost)}<br>` +
+      `${escHtml(selectedCrew.id)} cost: ${money(ro.myCost)}<br>` +
       (ro.bestComp
-        ? `Cheapest competitor: <b>${ro.bestComp.id}</b> @ $${(+ro.bestComp.rate).toFixed(2)}/hr · ${money(ro.bestCompCost)}`
+        ? `Cheapest competitor: <b>${escHtml(ro.bestComp.id)}</b> @ $${(+ro.bestComp.rate).toFixed(2)}/hr · ${money(ro.bestCompCost)}`
         : `No competitors at this PL`);
     const rect = drawRect(lat, lng, step, color, opacity, tip);
-    computed.push({ lat, lng, step, color, opacity, tip });
+    // `rank` rides along as display metadata (already computed above) so the
+    // legend can fold an area score and the pin-diff can join runs by cell.
+    computed.push({ lat, lng, step, color, opacity, tip, rank: ro.rank });
     if (rect) overlayCells.addLayer(rect);
   }, {
     chunk: 40,
     onProgress,
-    onDone() { moatCache[cacheKey] = computed; onDone && onDone(); },
+    onDone() {
+      moatCache[cacheKey] = computed;
+      // Keep the cache bounded (one entry per crew × PL × intensity visited, ~650 cells each):
+      // drop the oldest beyond 24.
+      const keys = Object.keys(moatCache);
+      for (let i = 0; i < keys.length - 24; i++) delete moatCache[keys[i]];
+      lastMoatRun = { cacheKey, crewId: selectedCrew.id, cells: computed };
+      onDone && onDone();
+    },
   });
 }
+
+/* ---------- Pinned-moat diff (Wave 2) — pure re-rendering ----------
+   Joins two ALREADY-COMPUTED moat runs on the shared cell lattice and colors
+   each shared cell by the change in engine rank. No recomputation: both inputs
+   are the cached cell arrays showMoat produced. The palette is a deliberate
+   blue↔orange lane (NOT the moat red→emerald) so a delta can never be misread
+   as a strength level. */
+let lastMoatRun = null;   // { cacheKey, crewId, cells } — the currently drawn moat
+export function getLastMoatRun() { return lastMoatRun; }
+
+export function showMoatDiff(pinCells, curCells, labels = {}) {
+  cancelOverlayJob();
+  clearOverlayCells();
+  const step = MOAT_CONFIG.cellDegrees;
+  const key = (c) => `${c.lat.toFixed(4)},${c.lng.toFixed(4)}`;
+  const pinBy = new Map();
+  for (const c of pinCells) if (c.rank != null) pinBy.set(key(c), c);
+  let shared = 0;
+  const SKY = [14, 165, 233], ORANGE = [234, 88, 12], SLATE = [148, 163, 184];
+  for (const c of curCells) {
+    if (c.rank == null) continue;
+    const p = pinBy.get(key(c));
+    if (!p) continue;
+    shared++;
+    const d = c.rank - p.rank;              // + = rank number grew = WORSE now
+    let color;
+    if (d === 0) color = rgb(...SLATE);
+    else {
+      const to = d < 0 ? SKY : ORANGE;      // improved → sky, worse → orange
+      const t = clamp(Math.abs(d) / 20, 0.18, 1);
+      color = rgb(lerp(SLATE[0], to[0], t), lerp(SLATE[1], to[1], t), lerp(SLATE[2], to[2], t));
+    }
+    const tip =
+      `<b>${labels.pin || 'pinned'}</b>: rank #${p.rank}<br>` +
+      `<b>${labels.cur || 'current'}</b>: rank #${c.rank}<br>` +
+      (d === 0 ? 'unchanged' : `Δrank ${d > 0 ? '+' : ''}${d} — ${d < 0 ? 'better' : 'worse'} now`);
+    const rect = drawRect(c.lat, c.lng, step, color, MOAT_CONFIG.fillOpacity, tip);
+    if (rect) overlayCells.addLayer(rect);
+  }
+  return { shared, onlyPin: pinBy.size - shared, onlyCur: curCells.length - shared };
+}
+
+/* Area-basis footprint score for the coverage legend (Wave 2): Σ best band
+   score over the unioned cells — companyScore's best-per-cell accounting,
+   folded from the coverage cache. Display fold only; nothing is recomputed. */
+export function coverageAreaScore(selectedCrews, plKey) {
+  const perCrew = selectedCrews.map((c) => ({ crew: c, cells: coverageCache[coverageKey(c.id, plKey)] || [] }));
+  let total = 0, cells = 0;
+  for (const agg of aggregateCoverageCells(perCrew).values()) { total += agg.best; cells++; }
+  return { total, cells };
+}
+
+/* ============================================================
+   External-threat cushion overlay (Phase 1, Step 2) — ADDITIVE.
+   Draws PRECOMPUTED cushion cells (cushion.js does every number;
+   ui.js drives the chunked compute). Rendering only: a continuous
+   warm→cool ramp over cushion $/day — thin = warm/alarming,
+   thick = cool/safe — with stops anchored to the user's thin
+   threshold T so the legend breakpoints and the fill agree.
+     ≤ $0 (contested/underwater)  deep red
+     0 → T                        red → amber
+     T → 2T                       amber → lime
+     2T → 4T                      lime → teal
+     ≥ 4T                         sky (safest)
+   ============================================================ */
+const CUSHION_STOPS = [
+  [0, [220, 38, 38]],   // red — contested edge
+  [1, [245, 158, 11]],  // amber — at the thin threshold
+  [2, [132, 204, 22]],  // lime
+  [4, [20, 184, 166]],  // teal
+  [6, [14, 165, 233]],  // sky — cap (values ≥ 4T..6T read cool)
+];
+export function cushionRGB(perDay, thinPerDay) {
+  const x = Math.max(0, Math.min(6, perDay / thinPerDay)); // in threshold units
+  let lo = CUSHION_STOPS[0], hi = CUSHION_STOPS[CUSHION_STOPS.length - 1];
+  for (let i = 1; i < CUSHION_STOPS.length; i++) {
+    if (x <= CUSHION_STOPS[i][0]) { lo = CUSHION_STOPS[i - 1]; hi = CUSHION_STOPS[i]; break; }
+  }
+  const t = hi[0] === lo[0] ? 0 : (x - lo[0]) / (hi[0] - lo[0]);
+  return [lerp(lo[1][0], hi[1][0], t), lerp(lo[1][1], hi[1][1], t), lerp(lo[1][2], hi[1][2], t)];
+}
+const perDayMoney = (n) => (n < 0 ? '−' : '') + '$' + Math.abs(Math.round(n)).toLocaleString() + '/day';
+
+export function showCushionCells(subject, cells, thinPerDay) {
+  cancelOverlayJob();
+  clearOverlayCells();
+  focusMoat(subject);
+  const step = MOAT_CONFIG.cellDegrees;
+  for (const c of cells) {
+    let color, tip;
+    if (c.cushionPerDay == null) {
+      color = rgb(148, 163, 184); // slate — no external competitor at this PL
+      tip = `<b>${subject.id}</b> · rank <b>#${c.rank}</b><br>No external competitor at this PL — external-threat cushion undefined`;
+    } else {
+      const [r, g, b] = cushionRGB(c.cushionPerDay, thinPerDay);
+      color = rgb(r, g, b);
+      tip =
+        `<b>${subject.id}</b> · rank <b>#${c.rank}</b><br>` +
+        `External-threat cushion: <b>${perDayMoney(c.cushionPerDay)}</b>` +
+        (c.contested ? ' · <b>contested</b>' : c.cushionPerDay < 0 ? ' · external already cheaper' : '') + '<br>' +
+        `Best external: <b>${c.bestExternal.id}</b> @ $${(+c.bestExternal.rate).toFixed(2)}/hr` +
+        (c.siblingAdjacent ? '<br><span style="opacity:.85">sibling holds the adjacent position</span>' : '');
+    }
+    const rect = drawRect(c.lat, c.lng, step, color, MOAT_CONFIG.fillOpacity, tip);
+    if (rect) overlayCells.addLayer(rect);
+  }
+}
+
+/* ============================================================
+   Rate-sweep layers (Phase 1, Step 3) — ADDITIVE, rendering only.
+   All classification comes precomputed from sweep.js (the single
+   shared R/A/G implementation); this block just fills rectangles.
+   ============================================================ */
+const SWEEP_FATE_TIP = {
+  retained:  'retained — still held at this rate',
+  inherited: 'inherited — a sibling holds the band here',
+  lost:      'lost — ceded to an external competitor',
+  gained:    'gained — newly held at this rate',
+};
+
+/* R/A/G diff of one swept rate vs the current rate. `fates` from
+   sweep.js classifyFates; `fateColors` from sweep.js FATE_COLORS. */
+export function showSweepFates(subject, fates, fateColors, rateLabel) {
+  cancelOverlayJob();
+  clearOverlayCells();
+  const step = MOAT_CONFIG.cellDegrees;
+  for (const f of fates) {
+    const [r, g, b] = fateColors[f.fate];
+    const who = f.fate === 'inherited' ? `<br>Inheritor: <b>${f.inheritor}</b>`
+      : f.fate === 'lost' && f.winner ? `<br>Cell winner: <b>${f.winner}</b>` : '';
+    const tip =
+      `<b>${subject.id}</b> · ${rateLabel}<br>` +
+      `<b>${SWEEP_FATE_TIP[f.fate]}</b><br>` +
+      `rank #${f.rankBefore} → #${f.rankAfter}${who}`;
+    const rect = drawRect(f.lat, f.lng, step, rgb(r, g, b), MOAT_CONFIG.fillOpacity, tip);
+    if (rect) overlayCells.addLayer(rect);
+  }
+}
+
+/* Lose-rate surface (the isochrone view): each baseline-held cell
+   colored by the rate at which the subject loses it — equal-color
+   bands are the rate isochrones. Warm = lost early (fragile),
+   cool = held through the swept grid. Amber-tinted border cells that
+   a sibling inherits keep their surface color; the tip says so. */
+export function showLoseRateSurface(subject, surface, gridMin, gridMax) {
+  cancelOverlayJob();
+  clearOverlayCells();
+  const step = MOAT_CONFIG.cellDegrees;
+  const span = Math.max(1e-9, gridMax - gridMin);
+  for (const c of surface) {
+    let color, tip;
+    if (c.lostAtRate == null) {
+      color = rgb(14, 165, 233); // sky — held through the whole grid
+      tip = `<b>${escHtml(subject.id)}</b> · held through $${gridMax.toFixed(2)}/hr (top of swept grid)`;
+    } else {
+      const t = Math.max(0, Math.min(1, (c.lostAtRate - gridMin) / span));
+      // warm→cool: red (lost immediately) → amber → lime → teal
+      const stops = [[220, 38, 38], [245, 158, 11], [132, 204, 22], [20, 184, 166]];
+      const x = t * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(x)), u = x - i;
+      color = rgb(
+        lerp(stops[i][0], stops[i + 1][0], u),
+        lerp(stops[i][1], stops[i + 1][1], u),
+        lerp(stops[i][2], stops[i + 1][2], u));
+      const after = c.fate === 'inherited'
+        ? `then <b>inherited</b> by ${escHtml(c.inheritor)}` : `then <b>lost</b>${c.winner ? ' — cell winner ' + escHtml(c.winner) : ''}`;
+      tip = `<b>${escHtml(subject.id)}</b> · held to <b>$${(c.heldToRate ?? c.lostAtRate).toFixed(2)}/hr</b>, ${after}`;
+    }
+    const rect = drawRect(c.lat, c.lng, step, color, MOAT_CONFIG.fillOpacity, tip);
+    if (rect) overlayCells.addLayer(rect);
+  }
+}
+
+/* Flash a cliff's ceded region (panel hover ↔ map linkage). Uses its
+   own pane-less group so it never disturbs the sweep layer below. */
+let sweepHighlight = null;
+export function highlightSweepCells(cellList) {
+  clearSweepHighlight();
+  if (!map) return;
+  if (!sweepHighlight) sweepHighlight = L.layerGroup().addTo(map);
+  const step = MOAT_CONFIG.cellDegrees;
+  for (const c of cellList) {
+    L.rectangle(
+      [[c.lat - step / 2, c.lng - step / 2], [c.lat + step / 2, c.lng + step / 2]],
+      { stroke: true, color: '#ffffff', weight: 2, fill: true, fillColor: '#ffffff', fillOpacity: 0.35, interactive: false },
+    ).addTo(sweepHighlight);
+  }
+}
+export function clearSweepHighlight() { if (sweepHighlight) sweepHighlight.clearLayers(); }
 
 /* ============================================================
    Company coverage overlay (company-wide moat)
@@ -537,7 +881,7 @@ function companyBlendColor(company, strength, opponentStrength) {
 // the competitive crews here, each tagged with its company name.
 function coverageDuoTip(agg, render, cls) {
   const { groupOf, labels = {} } = render;
-  const nameA = labels.A || 'Company A', nameB = labels.B || 'Company B';
+  const nameA = escHtml(labels.A || 'Company A'), nameB = escHtml(labels.B || 'Company B');
   const nameFor = (g) => (g === 'A' ? nameA : g === 'B' ? nameB : '—');
   const head = { both: 'Both companies competitive here', a: `${nameA} only`, b: `${nameB} only`, neither: 'Neither company competitive here' }[cls.category];
   const comp = agg.crews.filter((c) => c.rank <= MOAT_CONFIG.bandOuter).sort((a, b) => a.rank - b.rank);
@@ -545,7 +889,7 @@ function coverageDuoTip(agg, render, cls) {
     const n = agg.crews.length;
     return `<b>${head}</b><br><span style="opacity:.7">${n} crew${n === 1 ? '' : 's'} in range, all ranked &gt;${MOAT_CONFIG.bandOuter}</span>`;
   }
-  const lines = comp.slice(0, 8).map((c) => `<b>${c.id}</b> · #${c.rank} · ${nameFor(groupOf(c.id))}`).join('<br>');
+  const lines = comp.slice(0, 8).map((c) => `<b>${escHtml(c.id)}</b> · #${c.rank} · ${nameFor(groupOf(c.id))}`).join('<br>');
   const more = comp.length > 8 ? `<br><span style="opacity:.7">+${comp.length - 8} more…</span>` : '';
   return `<b>${head}</b><br>${lines}${more}`;
 }
@@ -608,7 +952,7 @@ export function highlightCoverageCrew(crewId, plKey) {
 }
 export function clearCoverageHighlight() { if (coverageHighlight) coverageHighlight.clearLayers(); }
 
-export function showCoverage(selectedCrews, allCrews, plKey, { onProgress, onDone, groupOf, duo, labels } = {}) {
+export function showCoverage(selectedCrews, allCrews, plKey, { onProgress, onDone, groupOf, duo, labels, fit = true } = {}) {
   cancelOverlayJob();
   clearOverlayCells();
   if (!selectedCrews.length) { onDone && onDone({ crews: 0, cells: 0 }); return; }
@@ -631,7 +975,10 @@ export function showCoverage(selectedCrews, allCrews, plKey, { onProgress, onDon
   if (sig !== coverageSelectionSig) { for (const k in coverageCache) delete coverageCache[k]; coverageSelectionSig = sig; }
 
   // Only crews without a cached footprint (for this pl|slider|selection) need computing.
-  const need = selectedCrews.filter((c) => !coverageCache[coverageKey(c.id, plKey)]);
+  // Keys are fixed NOW: the job must store its footprints under the settings it was
+  // computed with, never under whatever the live state happens to be when it finishes.
+  const keyAtStart = new Map(selectedCrews.map((c) => [c.id, coverageKey(c.id, plKey)]));
+  const need = selectedCrews.filter((c) => !coverageCache[keyAtStart.get(c.id)]);
   const acc = new Map();
   need.forEach((c) => acc.set(c.id, []));
   const work = [];
@@ -639,12 +986,16 @@ export function showCoverage(selectedCrews, allCrews, plKey, { onProgress, onDon
     for (const [lat, lng] of moatLatticePoints(crew, coverageCfg, { landMask: true })) work.push({ crew, lat, lng });
 
   const finish = () => {
-    need.forEach((c) => { coverageCache[coverageKey(c.id, plKey)] = acc.get(c.id); });
+    need.forEach((c) => { coverageCache[keyAtStart.get(c.id)] = acc.get(c.id); });
     const bounds = drawCoverage(selectedCrews, plKey, render);
     // Frame the actual footprint (full competitive reach); if it's empty, at least
     // frame the selected crews so the user sees where coverage is missing.
-    if (bounds && map) map.fitBounds(bounds, { animate: true, padding: [30, 30] });
-    else focusCoverage(selectedCrews);
+    // …when the view was asked to follow (overlay switched on / company changed). Ticking
+    // one crew or moving the PL must not throw the map back to the whole footprint.
+    if (fit) {
+      if (bounds && map) map.fitBounds(bounds, { animate: true, padding: [30, 30] });
+      else focusCoverage(selectedCrews);
+    }
     onDone && onDone({ crews: selectedCrews.length, cells: overlayCells.getLayers().length });
   };
 
@@ -667,15 +1018,8 @@ function desertColor(rate) {
   const u = (t - 0.5) / 0.5; return rgb(lerp(245, 234, u), lerp(158, 88, u), lerp(11, 12, u));
 }
 
-// Sub-sample points inside a cell (roughly-square sub-grid), then average.
-function sampleCellPoints(latS, lngW, d, n) {
-  const s = Math.max(1, Math.round(Math.sqrt(n)));
-  const pts = [];
-  for (let r = 0; r < s && pts.length < n; r++)
-    for (let c = 0; c < s && pts.length < n; c++)
-      pts.push([latS + (r + 0.5) / s * d, lngW + (c + 0.5) / s * d]);
-  return pts;
-}
+// Each cell is scored over a sub-sampled set of land points (dispatch.js desertSamplePoints —
+// shared with the planner's finder so both quote the same value for a cell), then averaged.
 
 export function showDesert(allCrews, plKey, { onProgress, onDone } = {}) {
   cancelOverlayJob();
@@ -692,14 +1036,13 @@ export function showDesert(allCrews, plKey, { onProgress, onDone } = {}) {
   for (let lat = b.minLat; lat < b.maxLat - 1e-9; lat += d) {
     for (let lng = b.minLng; lng < b.maxLng - 1e-9; lng += d) {
       const cLat = lat + d / 2, cLng = lng + d / 2;
-      if (!isUSLand(cLat, cLng)) continue; // skip ocean / non-US
+      if (!desertCellHasLand(lat, lng, d, N)) continue; // skip cells with no US land in them
       cells.push({ latS: lat, lngW: lng, cLat, cLng });
     }
   }
   const computed = [];
   overlayJob = runChunked(cells, (cell) => {
-    const pts = sampleCellPoints(cell.latS, cell.lngW, d, N).filter(([la, ln]) => isUSLand(la, ln));
-    const use = pts.length ? pts : [[cell.cLat, cell.cLng]];
+    const use = desertSamplePoints(cell.latS, cell.lngW, d, N);   // land points; the centre if none
     const stats = computeRateDesertHoverStats(use, allCrews, keepFraction);
     if (!stats) return; // no survivors anywhere in the cell — skip gracefully
     const avg = stats.avg;
@@ -759,8 +1102,9 @@ export function showSampleDots(points) {
 export function clearSampleDots() { if (sampleDots) sampleDots.clearLayers(); }
 
 /* ---------- Compare delta layer (Phase 4) ----------
-   READ-ONLY, informational. Held crews are recolored by rate_delta on a diverging
-   green(cheaper)↔red(pricier) scale at their FY2026 DDP; entered crews are hollow
+   READ-ONLY, informational. Held ids that stayed with the same company at the same base are
+   recolored by rate_delta on a diverging green(cheaper)↔red(pricier) scale; re-used ids are
+   small gray dots (no rate colour) at their FY2026 DDP; entered crews are hollow
    sky rings (FY2026 DDP); exited crews are gray ghosts at their FY2025 DDP. This
    layer replaces the marker VIEW while active but never touches the engine's
    ranking / thinning / caches. */
@@ -771,17 +1115,38 @@ function divergingRate(d) {
   const to = t < 0 ? green : red, k = Math.abs(t);
   return `rgb(${Math.round(neutral[0] + (to[0] - neutral[0]) * k)},${Math.round(neutral[1] + (to[1] - neutral[1]) * k)},${Math.round(neutral[2] + (to[2] - neutral[2]) * k)})`;
 }
-export function showCompareLayer(data) {
+export function showCompareLayer(data, opts = {}) {
   hideCompareLayer();
   if (clusterGroup) map.removeLayer(clusterGroup);   // hide the engine dots underneath
-  const rend = L.canvas({ padding: 0.5 });
+  // No private L.canvas renderer here: a per-layer renderer adds its OWN canvas on
+  // top of the map's shared canvas, and that canvas swallows every click/hover for
+  // the vector layers beneath it (zones, moat/desert cells) — and stays in the DOM
+  // after compare exits, killing them for the rest of the session. Draw on the
+  // shared renderer instead, and keep the dots non-interactive (pure info layer)
+  // so they never steal hit-tests from the zone polygons below.
   compareLayer = L.layerGroup();
+  // Optional movement encoding (Wave 2): dashed gold lines from each moved
+  // crew's FY2025 DDP to its FY2026 DDP — drawn first so dots sit on top.
+  // Pure display of fields compare.js already returns (lat_from/lng_from).
+  if (opts.showMoves) {
+    for (const h of data.held) {
+      if (!h.ddp_moved || h.lat_from == null || h.lng_from == null) continue;
+      L.polyline([[h.lat_from, h.lng_from], [h.lat, h.lng]], {
+        interactive: false, color: '#f59e0b', weight: 1.5, opacity: 0.55, dashArray: '4 3',
+      }).addTo(compareLayer);
+    }
+  }
   for (const x of data.exited)   // gray ghosts at FY2025 DDP (underneath)
-    L.circleMarker([x.lat, x.lng], { renderer: rend, radius: 4, color: '#9aa4b2', weight: 1, fillColor: '#9aa4b2', fillOpacity: 0.28 }).addTo(compareLayer);
-  for (const h of data.held)     // diverging by rate_delta at FY2026 DDP
-    L.circleMarker([h.lat, h.lng], { renderer: rend, radius: 5, color: 'rgba(0,0,0,.45)', weight: 0.6, fillColor: divergingRate(h.rate_delta), fillOpacity: 0.92 }).addTo(compareLayer);
+    L.circleMarker([x.lat, x.lng], { interactive: false, radius: 4, color: '#9aa4b2', weight: 1, fillColor: '#9aa4b2', fillOpacity: 0.28 }).addTo(compareLayer);
+  // A crew id is a slot the company re-uses: only an id that is with the same company at the
+  // same home base in both years (`stayed`) gets a cheaper / pricier colour. A re-used id is
+  // drawn small and gray — its rate change says nothing about the crew now based there.
+  for (const h of data.held) if (!h.stayed)
+    L.circleMarker([h.lat, h.lng], { interactive: false, radius: 3.5, color: 'rgba(0,0,0,.35)', weight: 0.6, fillColor: '#94a3b8', fillOpacity: 0.55 }).addTo(compareLayer);
+  for (const h of data.held) if (h.stayed)   // diverging by rate_delta at the (unchanged) DDP, on top
+    L.circleMarker([h.lat, h.lng], { interactive: false, radius: 5, color: 'rgba(0,0,0,.45)', weight: 0.6, fillColor: divergingRate(h.rate_delta), fillOpacity: 0.92 }).addTo(compareLayer);
   for (const e of data.entered)  // hollow sky rings at FY2026 DDP
-    L.circleMarker([e.lat, e.lng], { renderer: rend, radius: 5, color: '#38bdf8', weight: 2, fill: false }).addTo(compareLayer);
+    L.circleMarker([e.lat, e.lng], { interactive: false, radius: 5, color: '#38bdf8', weight: 2, fill: false }).addTo(compareLayer);
   compareLayer.addTo(map);
 }
 export function hideCompareLayer() {
@@ -804,9 +1169,16 @@ export function showPlannerSites(sites) {
       color: s.selected ? '#ffffff' : 'rgba(255,255,255,.7)',
       weight: s.selected ? 2 : 1,
       fillColor: s.color, fillOpacity: 0.92,
+      renderer: plannerSitesRenderer || undefined,
     });
     if (s.label) m.bindTooltip(s.label, { direction: 'top', className: 'cell-tip' });
-    if (typeof s.onClick === 'function') m.on('click', (e) => { L.DomEvent.stopPropagation(e); s.onClick(); });
+    if (typeof s.onClick === 'function') m.on('click', (e) => {
+      L.DomEvent.stopPropagation(e);
+      // While an incident / hypothetical is being placed the click is a placement (a
+      // candidate site is exactly where a hypothetical gets dropped) — same rule as alerts.
+      if (handlers.isPlacing && handlers.isPlacing() && handlers.onMapClick) handlers.onMapClick(s.lat, s.lng);
+      else s.onClick();
+    });
     m.addTo(plannerSites);
   }
 }
@@ -980,6 +1352,7 @@ function bindFireClick(feature, layer) {
   layer.on('click', (e) => {
     L.DomEvent.stopPropagation(e);
     if (!handlers.onFireClick) return;
+    if (handlers.isPlacing && handlers.isPlacing()) map.closePopup();   // the click is a placement, not "show this fire"
     const ll = (layer.getLatLng && layer.getLatLng()) || e.latlng;
     handlers.onFireClick(feature.properties || {}, ll.lat, ll.lng, layer);
   });
@@ -997,7 +1370,9 @@ function refreshPrimaryIrwinIds() {
   if (!wildfireLayer || !wildfireLayer.eachFeature) return;
   wildfireLayer.eachFeature((l) => {
     const id = normIrwin(l.feature && l.feature.properties && l.feature.properties.IrwinID);
-    if (id) primaryIrwinIds.add(id);
+    // eachFeature walks every CACHED feature, including ones the current filter removed
+    // from the map; only a primary that is actually displayed may hide its last-24h twin.
+    if (id && map.hasLayer(l)) primaryIrwinIds.add(id);
   });
 }
 
@@ -1020,15 +1395,19 @@ function scheduleDedup() {
   dedupTimer = setTimeout(() => { refreshPrimaryIrwinIds(); reconcileDedup(); }, 120);
 }
 
+// Returns false when the layer cannot be shown at all (plugin missing) so the caller can
+// keep its button honest; true otherwise.
 export function toggleWildfire(on) {
-  if (!map) return;
+  if (!map) return false;
+  if (on && !esriReady()) { console.warn('[wildfire] esri-leaflet unavailable'); return false; }
   wildfireWanted = on;
   if (!on) {
     if (wildfireLayer) map.removeLayer(wildfireLayer);
     if (last24Layer) map.removeLayer(last24Layer);
-    return;
+    return true;
   }
-  if (wildfireLayer && last24Layer) { addWildfireLayers(); return; }
+  if (wildfireLayer && last24Layer) { addWildfireLayers(); return true; }
+  layerStatus('wildfire', 'loading');
   // First show: load the official icons, then build both source layers. They're
   // built once; subsequent toggles reuse them via the guard above.
   loadFireSymbols().then((symbols) => {
@@ -1047,6 +1426,7 @@ export function toggleWildfire(on) {
       });
       // Primary set changes (stream-in / filter / pan) → re-evaluate duplicates.
       wildfireLayer.on('load createfeature removefeature', scheduleDedup);
+      watchLayerStatus(wildfireLayer, 'wildfire');
     }
     if (!last24Layer) {
       last24Layer = L.esri.featureLayer({
@@ -1064,9 +1444,11 @@ export function toggleWildfire(on) {
       });
       // New last-24h features arrive un-hidden; reconcile to hide any duplicates.
       last24Layer.on('load createfeature removefeature', scheduleDedup);
+      watchLayerStatus(last24Layer, 'wildfire');
     }
     if (wildfireWanted) addWildfireLayers(); // toggled back off mid-load? leave detached.
   });
+  return true;
 }
 
 // External feed → escape values before injecting into popup HTML.
@@ -1158,13 +1540,14 @@ function fmtWatchExpiry(hrs, endMs) {
 }
 
 export function toggleWatches(on) {
-  if (!map) return;
+  if (!map) return false;
+  if (on && !esriReady()) { console.warn('[alerts] esri-leaflet unavailable'); return false; }
   watchesWanted = on;
   if (!on) {
     if (watchesLayer) map.removeLayer(watchesLayer);
-    return;
+    return true;
   }
-  if (watchesLayer) { watchesLayer.addTo(map).bringToBack(); return; }
+  if (watchesLayer) { watchesLayer.addTo(map).bringToBack(); return true; }
   // First show: build the polygon layer once; subsequent toggles reuse it.
   watchesLayer = L.esri.featureLayer({
     url: WATCHES_CONFIG.url,
@@ -1172,11 +1555,37 @@ export function toggleWatches(on) {
     style: watchesStyle,
     onEachFeature: (feature, layer) => {
       layer.bindPopup(watchesPopup(feature.properties), { className: 'watches-popup', maxWidth: 280 });
-      // Show the alert on click; don't let it bubble into a map-click (incident drop).
-      layer.on('click', (e) => L.DomEvent.stopPropagation(e));
+      // Show the alert on click; don't let it bubble into a map-click. EXCEPT while the
+      // user is placing an incident / hypo: then the click is a placement (Red Flag areas
+      // are exactly where incidents get dropped), so forward it and skip the popup.
+      layer.on('click', (e) => {
+        L.DomEvent.stopPropagation(e);
+        if (handlers.isPlacing && handlers.isPlacing() && handlers.onMapClick) {
+          map.closePopup();
+          handlers.onMapClick(e.latlng.lat, e.latlng.lng);
+        }
+      });
     },
   });
+  // esri-leaflet streams features in AFTER addTo(), so a bringToBack() right here moved
+  // nothing and alert polygons ended up above the analysis cells, stealing their hover.
+  // Re-assert the order every time a batch of features has loaded.
+  const toBack = () => {
+    if (!watchesLayer || !map.hasLayer(watchesLayer)) return;
+    watchesLayer.bringToBack();
+    if (zoneLayer) zoneLayer.bringToBack();
+  };
+  watchesLayer.on('load', () => {
+    toBack();
+    // After a filter change esri-leaflet swaps the polygon set in an animation frame that
+    // runs AFTER this 'load' — the re-added polygons landed on top of the cells again.
+    // Re-assert once the swap has happened.
+    requestAnimationFrame(() => requestAnimationFrame(toBack));
+    setTimeout(toBack, 400);
+  });
+  watchLayerStatus(watchesLayer, 'watches');
   if (watchesWanted) watchesLayer.addTo(map).bringToBack();
+  return true;
 }
 
 // Server-side alert-type filter for the watches layer. Stored even while the

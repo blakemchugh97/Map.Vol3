@@ -23,8 +23,18 @@ export function niccCost(crew, dist) {
   return crew.base_cost + (crew.rate * NICC.crewSize / NICC.speed) * dist * 2;
 }
 
+/* Same formula as the stored base_cost, with binary floating-point noise removed.
+   The rounding (to a millionth of a dollar) is NOT a model change. The data files
+   store the exact decimal (131801.6), but rate × 20 × 14 × 8 in binary floating point
+   lands a hair off for 108 FY2025 / 183 FY2026 crews (58.84 → 131801.60000000003).
+   A what-if copy of a crew at its OWN rate (makeRateVariant) was therefore a
+   trillionth of a dollar dearer than the real crew, lost every cost tie it should
+   win as the subject, and dropped behind its same-DDP same-rate neighbours — so
+   "rate sensitivity" at an unchanged rate reported a change (T2C216 FY2026: top-10
+   70% → 45%) and the planner's rate sweep started from a wrong baseline. Rounded,
+   baseCostFor(c.rate) === c.base_cost for every crew in both years (see tests). */
 export function baseCostFor(rate) {
-  return rate * NICC.crewSize * NICC.rotation * NICC.hoursPerDay;
+  return Math.round(rate * NICC.crewSize * NICC.rotation * NICC.hoursPerDay * 1e6) / 1e6;
 }
 
 export function costToPoint(crew, lat, lng) {
@@ -177,6 +187,18 @@ export function generateGridPoints(centerLat, centerLng, radiusMiles, n = ZONE_S
     ]);
   }
   return points;
+}
+
+/* The points the radius simulation and the planner's placement tests actually score:
+   the sunflower grid above, minus points that are not US land (ZONE_SIM.landMask).
+   generateGridPoints itself is unchanged — this only decides which of its points count,
+   using the same US-land polygon the moat / coverage / cushion / sweep cells are cut by.
+   For a crew far from any coast or border nothing is dropped and results are identical
+   to the unmasked grid. Returns [lat, lng][] (may be fewer than n; empty only when no
+   US land lies within the radius). */
+export function zoneSamplePoints(centerLat, centerLng, radiusMiles, n = ZONE_SIM.points) {
+  const pts = generateGridPoints(centerLat, centerLng, radiusMiles, n);
+  return ZONE_SIM.landMask ? pts.filter(([la, ln]) => isUSLand(la, ln)) : pts;
 }
 
 /* ---------- Band-based moat scoring ----------
@@ -338,12 +360,14 @@ export function classifyDuoCell(agg, groupOf) {
    makes the zone sim consistent with the moat overlay, which already exempts the
    selected crew. */
 export function runZoneSimulation(selectedCrew, radiusMiles, allCrews, plKey) {
-  const points = generateGridPoints(selectedCrew.lat, selectedCrew.lng, radiusMiles);
+  const points = zoneSamplePoints(selectedCrew.lat, selectedCrew.lng, radiusMiles);
   const keepFraction = effectiveKeepFraction(plKey);
   const results = {
     ranks: [], win: 0, top5: 0, top10: 0, top20: 0,
     band1_5: 0, band6_10: 0, band11_20: 0, band21plus: 0,
     threats: {}, points,
+    // grid points left out because they are not US land (0 unless ZONE_SIM.landMask)
+    off_land: ZONE_SIM.points - points.length,
   };
 
   for (const [lat, lng] of points) {
@@ -542,6 +566,46 @@ export function computeRateDesertHoverStats(points, allCrews, keepFraction) {
 export function computeDesertCell(cellLat, cellLng, allCrews, keepFraction) {
   const s = computeRateDesertHoverStats([[cellLat, cellLng]], allCrews, keepFraction);
   return s ? s.avg : null;
+}
+
+/* ---------- Rate desert: the overlay's cell for a location ----------
+   The overlay (map.js showDesert) tiles DESERT_CONFIG.bounds in cellDegrees squares,
+   skips cells that hold no US land, and scores each as the mean over a samplesPerCell
+   sub-grid (land points only). "Holds US land" = its centre or any of its sub-sample
+   points is land. (The test used to be the centre alone: the whole northern row, whose
+   centres sit exactly on the 49° border line, and 45 other coast / border cells were
+   never drawn although the code below already scores a cell on its land sub-samples —
+   leaving crews along the Canadian border and the Oregon coast with no rate-desert
+   reading.)
+   These two helpers ARE that layout — shared so the overlay and anything that quotes
+   "the rate-desert value here" (planner.js premiumViability) read the same cell the
+   same way and cannot drift apart. Geometry only; the metric itself is unchanged. */
+export function desertSamplePoints(latS, lngW, d = DESERT_CONFIG.cellDegrees, n = DESERT_CONFIG.samplesPerCell) {
+  const s = Math.max(1, Math.round(Math.sqrt(n)));
+  const pts = [];
+  for (let r = 0; r < s && pts.length < n; r++)
+    for (let c = 0; c < s && pts.length < n; c++)
+      pts.push([latS + (r + 0.5) / s * d, lngW + (c + 0.5) / s * d]);
+  const land = pts.filter(([la, ln]) => isUSLand(la, ln));
+  return land.length ? land : [[latS + d / 2, lngW + d / 2]];
+}
+/* Does the cell whose SW corner is (latS, lngW) hold any US land? */
+export function desertCellHasLand(latS, lngW, d = DESERT_CONFIG.cellDegrees, n = DESERT_CONFIG.samplesPerCell) {
+  if (isUSLand(latS + d / 2, lngW + d / 2)) return true;
+  const s = Math.max(1, Math.round(Math.sqrt(n)));
+  for (let r = 0; r < s; r++)
+    for (let c = 0; c < s; c++)
+      if (isUSLand(latS + (r + 0.5) / s * d, lngW + (c + 0.5) / s * d)) return true;
+  return false;
+}
+/* The overlay cell containing (lat, lng), or null when the overlay draws no cell there
+   (outside its bounds, or the cell holds no US land). */
+export function desertCellAt(lat, lng) {
+  const d = DESERT_CONFIG.cellDegrees, b = DESERT_CONFIG.bounds;
+  if (!(lat >= b.minLat && lat < b.maxLat && lng >= b.minLng && lng < b.maxLng)) return null;
+  const latS = b.minLat + Math.floor((lat - b.minLat) / d) * d;
+  const lngW = b.minLng + Math.floor((lng - b.minLng) / d) * d;
+  return desertCellHasLand(latS, lngW) ? { latS, lngW, cLat: latS + d / 2, cLng: lngW + d / 2 } : null;
 }
 
 /* ---------- US land mask ----------
