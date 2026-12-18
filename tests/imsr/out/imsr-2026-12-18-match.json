@@ -1,9 +1,9 @@
 {
-  "matched_at": "2026-12-16T22:33:38.299614+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-12-16-extracted.json",
-  "imsr_date": "2026-12-16",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-16.json",
-  "layer_records": 374,
+  "matched_at": "2026-12-18T19:37:41.947220+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-18-extracted.json",
+  "imsr_date": "2026-12-18",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-18.json",
+  "layer_records": 372,
   "extractor_unverified": true,
   "summary": {
     "imsr_incidents": 1,
@@ -13,7 +13,7 @@
     "weak": 0,
     "ambiguous": 0,
     "no_match": 0,
-    "layer_only_count": 373
+    "layer_only_count": 371
   },
   "failure_reasons": {},
   "results": [
@@ -66,12 +66,6 @@
       "acres": 2060
     },
     {
-      "ufi": "2026-IDSCF-260197",
-      "name": "Bartlett Creek RX",
-      "state": "ID",
-      "acres": 2000
-    },
-    {
       "ufi": "2026-TXBRR-000444",
       "name": "BRR FY 27 Butterfly RX",
       "state": "TX",
@@ -106,6 +100,12 @@
       "name": "Swiss Roll",
       "state": "CO",
       "acres": 777
+    },
+    {
+      "ufi": "2026-ORBUD-002761",
+      "name": "Ruby Springs RX",
+      "state": "OR",
+      "acres": 747
     }
   ]
 }
