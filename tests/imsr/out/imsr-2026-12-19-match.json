@@ -1,23 +1,21 @@
 {
-  "matched_at": "2026-12-17T19:38:15.729158+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-12-17-extracted.json",
-  "imsr_date": "2026-12-17",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-17.json",
-  "layer_records": 372,
+  "matched_at": "2026-12-19T19:02:23.490453+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-19-extracted.json",
+  "imsr_date": "2026-12-19",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-19.json",
+  "layer_records": 249,
   "extractor_unverified": true,
   "summary": {
-    "imsr_incidents": 2,
-    "match_rate_pct": 50.0,
+    "imsr_incidents": 1,
+    "match_rate_pct": 100.0,
     "exact": 1,
     "strong": 0,
     "weak": 0,
     "ambiguous": 0,
-    "no_match": 1,
-    "layer_only_count": 371
+    "no_match": 0,
+    "layer_only_count": 248
   },
-  "failure_reasons": {
-    "no name/unit signal in layer": 1
-  },
+  "failure_reasons": {},
   "results": [
     {
       "imsr_id": "AZ-CRD/Marsh 2",
@@ -46,28 +44,9 @@
         "lng": -114.45529442914919
       },
       "other_candidates": []
-    },
-    {
-      "imsr_id": "KY-KYS/Rock Springs",
-      "imsr_name": "Rock Springs",
-      "imsr_unit": "KYKYS",
-      "imsr_state": "KY",
-      "imsr_year": "2026",
-      "final": "NO_MATCH",
-      "reason": "no name/unit signal in layer",
-      "score": 0.0,
-      "signals": null,
-      "matched_layer": null,
-      "other_candidates": []
     }
   ],
   "layer_only_sample": [
-    {
-      "ufi": "2026-NVWID-020620",
-      "name": "McConnell",
-      "state": "NV",
-      "acres": 33816
-    },
     {
       "ufi": "2026-CALPF-002475",
       "name": "Plaskett",
@@ -93,6 +72,12 @@
       "acres": 1016
     },
     {
+      "ufi": "2026-TXTXS-2610510",
+      "name": "Rx Newton 0510",
+      "state": "TX",
+      "acres": 939
+    },
+    {
       "ufi": "2026-UTUWF-200860",
       "name": "Cold Springs RX",
       "state": "UT",
@@ -111,16 +96,16 @@
       "acres": 821
     },
     {
-      "ufi": "2026-COSJF-000985",
-      "name": "Swiss Roll",
-      "state": "CO",
-      "acres": 777
+      "ufi": "2026-IDSWS-001366",
+      "name": "RX UPPER SHIRTS",
+      "state": "ID",
+      "acres": 800
     },
     {
-      "ufi": "2026-ORBUD-002761",
-      "name": "Ruby Springs RX",
-      "state": "OR",
-      "acres": 747
+      "ufi": "2026-COGMF-000315",
+      "name": "Bald Piles Rx",
+      "state": "CO",
+      "acres": 700
     }
   ]
 }

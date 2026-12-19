@@ -1,10 +1,10 @@
 {
   "meta": {
     "source_type": "IMSR_PDF",
-    "source_date": "2026-12-17",
-    "report_label": "IMSR \u2014 2026-12-17 (auto-extracted, UNVERIFIED)",
+    "source_date": "2026-12-19",
+    "report_label": "IMSR \u2014 2026-12-19 (auto-extracted, UNVERIFIED)",
     "parser_version": "imsr_extract.py 0.2.0",
-    "ingested_at": "2026-12-17T19:38:15.336117+00:00",
+    "ingested_at": "2026-12-19T19:02:23.131356+00:00",
     "is_fixture": false,
     "notes": "Auto-extracted from the PDF text layer. UNVERIFIED machine output - a populated field is NOT a verified field. Diff against a hand-verified fixture before trusting anything.",
     "verification": {
@@ -19,13 +19,7 @@
       "gacc": "SWCC",
       "gacc_name": "Southwest",
       "preparedness_level": 1,
-      "date": "2026-12-17"
-    },
-    {
-      "gacc": "SACC",
-      "gacc_name": "Southern",
-      "preparedness_level": 1,
-      "date": "2026-12-17"
+      "date": "2026-12-19"
     }
   ],
   "national_resource_totals_daily": {},
@@ -35,31 +29,14 @@
       "incident_name": "Marsh 2",
       "gacc": "SWCC",
       "state": "AZ",
-      "date": "2026-12-17",
+      "date": "2026-12-19",
       "size_acres": 908,
-      "percent_contained": 67,
-      "resources": {
-        "crews": 1,
-        "engines": 6,
-        "helicopters": 0,
-        "total_personnel": 42
-      },
-      "lat": null,
-      "lng": null
-    },
-    {
-      "incident_id": "KY-KYS/Rock Springs",
-      "incident_name": "Rock Springs",
-      "gacc": "SACC",
-      "state": "KY",
-      "date": "2026-12-17",
-      "size_acres": 302,
-      "percent_contained": 100,
+      "percent_contained": 85,
       "resources": {
         "crews": 0,
-        "engines": 1,
+        "engines": 4,
         "helicopters": 0,
-        "total_personnel": 8
+        "total_personnel": 15
       },
       "lat": null,
       "lng": null
