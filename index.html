@@ -74,7 +74,12 @@
           <button id="search-clear" class="search-clear" title="Clear" aria-label="Clear search" hidden>×</button>
         </div>
 
-        <!-- Home company: one click to the company the map is run for -->
+        <!-- Home company: chosen by the user on each visit (no default, not stored).
+             Until one is chosen the list shows; after that the card opens its panel. -->
+        <label id="home-pick" class="home-pick" hidden>
+          <span class="hp-label">Home company</span>
+          <select id="home-select" class="input" aria-label="Choose your home company"></select>
+        </label>
         <button id="home-card" class="home-card" type="button" hidden></button>
 
         <!-- Active filter chips (zone filter etc.) -->

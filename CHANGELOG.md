@@ -2,6 +2,24 @@
 
 Newest first. One entry per meaningful change set; the commit history has the detail.
 
+## 2026-12-19 — Home company: no default, chosen on each visit
+
+No engine formula, data file or contract rule changed.
+
+### Changed
+- The map no longer opens with a home company. Until one is chosen, a list of every company on
+  the rate sheet sits under the search box, and the Guide's first entry ("Choose your home
+  company") leads to it. **Set as home** in any company panel still works.
+- The choice lasts for the visit only. It is not stored in the browser, and a value stored by an
+  earlier version is cleared when the map opens.
+- With no home company there is no violet ring or mark, no home line in the map key or the
+  incident ranking, and the Guide shows only the questions that need no company.
+- Help and README say the same.
+
+### Tests
+- `tests/ui-flows.test.html`: one new check for the empty start (78 in all). The suite then
+  picks its example company from the list, as a user would.
+
 ## 2026-12-18 — Planner: questions with their answers, exact rate limits
 
 Detail and the number checks: `WORKLOG_2026-12-18_planner.md`. No engine formula, data file or
@@ -34,9 +52,9 @@ contract rule changed.
 - coverage 76/76 (4 new), compare 9/9, ui-flows 77/77 (Planner tests rewritten; `?only=` filter
   added to the ui-flows page).
 
-## 2026-12-18 — Fixes JB circled in the review gallery
+## 2026-12-18 — Fixes circled in the review gallery
 
-JB marked up the screenshot gallery by circling spots in comments (16 threads). Detail, with what
+The screenshot gallery was marked up by circling spots in comments (16 threads). Detail, with what
 each circle was on: `WORKLOG_2026-12-18.md`. No engine formula, data file or contract rule changed.
 
 ### First screen and sidebar
@@ -91,7 +109,7 @@ each circle was on: `WORKLOG_2026-12-18.md`. No engine formula, data file or con
 - ui-flows 77/77 (two new tests; ten updated for the above), coverage 72/72, compare 9/9 (the
   Torres fixture now also checks the per-crew average: $61.83 to $62.21).
 
-## 2026-11-30 (third pass) — Six workstreams from JB's review
+## 2026-11-30 (third pass) — Six workstreams from the review
 
 Brief, evidence and acceptance checks: `WORKLOG_2026-11-30.md`, "Third pass". No engine formula,
 data file or contract rule changed. Code editing was done sequentially by one lead (the changes

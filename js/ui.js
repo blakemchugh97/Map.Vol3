@@ -44,9 +44,10 @@ const rgbCss = (a) => `rgb(${a[0]},${a[1]},${a[2]})`; // [r,g,b] → css (two-co
    Persistence is a nicety, never a reason to break the app. */
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* not persisted; fine */ } };
+const lsDel = (k) => { try { localStorage.removeItem(k); } catch (e) { /* nothing stored; fine */ } };
 const THEME_LS = 't2c_theme';                 // 'light' | 'dark'
 const PL_COLLAPSED_LS = 't2c_pl_collapsed';   // '1' | '0'
-const HOME_LS = 't2c_home_company';           // normalised company key (display preference)
+const HOME_LS = 't2c_home_company';           // no longer written: the home company is chosen on each visit (old value is cleared)
 const GUIDE_SEEN_LS = 't2c_guide_seen';        // '1' once the Guide was opened or its pointer dismissed
 const DESERT_DOTS_LS = 't2c_desert_dots';     // 'tier' | 'gray' (display preference)
 
@@ -433,6 +434,7 @@ async function init() {
   hydrateTierLabels();
   fillPlShares();
   $('home-card').addEventListener('click', () => { const n = homeCompanyName(); if (n) openCompany(n); });
+  $('home-select').addEventListener('change', (e) => { if (e.target.value) setHomeCompany(e.target.value); });
   $('btn-start').addEventListener('click', toggleStart);
   $('btn-guide').addEventListener('click', toggleStart);
   $('guide-hint-open').addEventListener('click', showStart);
@@ -472,7 +474,8 @@ async function init() {
 /* ============================================================
    Start panel (2026-11-30, second pass). The first screen was a map of dots and a toolbar
    grouped by mechanism; a new user had no way to tell what the product answers or where to
-   begin. Each question opens the tool that answers it, already pointed at the home company.
+   begin. Each question opens the tool that answers it, already pointed at the home company once one
+   is chosen (until then the first entry asks for it).
    It sits in the workspace column, gives way to any panel that opens, and comes back from the
    brand title. Purely navigation: it computes nothing.
    ============================================================ */
@@ -482,6 +485,7 @@ function startQuestions() {
   const homeCrews = home ? DATA.crews.filter(isHomeCrew).sort((a, b) => a.rate - b.rate || a.id.localeCompare(b.id)) : [];
   const first = homeCrews[0] || null;
   const q = [];
+  if (!home) q.push({ key: 'home', icon: '⌂', t: 'Choose your home company', d: 'Pick the company you want the map pointed at. Its crews are marked on the map and the company questions appear here.' });
   if (home) q.push({ key: 'company', icon: '◧', t: `How does ${esc(homeShort)} stand?`, d: `Its ${homeCrews.length} crews, their rates against the field, and which of them are competitive anywhere.` });
   q.push({ key: 'fire', icon: '◎', t: 'Who is cheapest at a fire?', d: 'Drop a pin (or click a live fire) to rank every available crew by cost to that point.' });
   q.push({ key: 'crew', icon: '⌕', t: 'Look up a crew or a company', d: 'Search by crew ID, company or dispatch zone; open any crew to see where it is competitive.' });
@@ -552,6 +556,10 @@ function hideGuideHint(seen = false) {
 function startGo(key) {
   const { home, first } = startQuestions();
   hideStart();
+  if (key === 'home') {
+    if (!STATE.sidebarOpen) toggleSidebar();
+    return $('home-select').focus();
+  }
   if (key === 'company' && home) { openCompany(home); return runCompanyPosition(home); }
   if (key === 'fire') { if (STATE.mode !== 'incident') toggleIncidentMode(); return; }
   if (key === 'crew') {
@@ -863,7 +871,7 @@ function compareOverviewHtml(c) {
     `<text x="${k === 0 ? 0 : k === 1 ? ((mid - lo + 0.5) * bw).toFixed(1) : W}" y="${H + 12}" text-anchor="${k === 0 ? 'start' : k === 1 ? 'middle' : 'end'}">$${v}${k === 2 ? '+' : ''}</text>`).join('');
   const med = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2; };
   const m25 = med(r25), m26 = med(r26);
-  // 2026-12-18 (JB): crew IDs interchange, so the headline change is per COMPANY: the average
+  // 2026-12-18 (review): crew IDs interchange, so the headline change is per COMPANY: the average
   // rate of every crew it fields, FY2025 against FY2026. The by-ID lists stay as tabs.
   const both = c.companyRollup.filter(r => r.d_mean != null);
   const up = both.filter(r => r.d_mean > 0.004), down = both.filter(r => r.d_mean < -0.004), flat = both.length - up.length - down.length;
@@ -1142,7 +1150,7 @@ function cmpCompaniesHtml(c) {
     ? `<div class="incident-home"><span class="home-dot" aria-hidden="true"></span><span><b>${esc(plainCompany(hr.company))}</b> had ${hr.count_from} crews in FY2025 and none in FY2026.</span></div>`
     : `<div class="incident-home"><span class="home-dot" aria-hidden="true"></span><span><b>${esc(plainCompany(hr.company))}</b>: ${hr.count_from} → ${hr.count_to} crews; average rate per crew $${hr.mean_from.toFixed(2)} → $${hr.mean_to.toFixed(2)} (${dNum(hr.d_mean)}); median $${hr.ladder_from.median.toFixed(2)} → $${hr.ladder_to.median.toFixed(2)} (${dNum(hr.d_median)}); crews in the field’s cheapest quarter ${hr.cheap_from} → ${hr.cheap_to}.</span></div>`;
   // Whole field, read at five positions of the rate ladder: one dumbbell per position
-  // (2026-12-18, JB: "a more visual representation of this would be nice").
+  // (2026-12-18 review: "a more visual representation of this would be nice").
   const fpts = c.fieldLadder.filter(f => f.p > 0 && f.p < 1);
   const fLo = Math.min(...fpts.map(f => Math.min(f.from, f.to))), fHi = Math.max(...fpts.map(f => Math.max(f.from, f.to)));
   const fPad = (fHi - fLo) * 0.06 || 1, fx = (v) => ((v - (fLo - fPad)) / (fHi - fLo + 2 * fPad) * 100).toFixed(2);
@@ -2431,7 +2439,7 @@ function rateRankInfo(c) {
   const b = m.below(c.rate), same = m.atOrBelow(c.rate) - b;
   return { rank: b + 1, tied: Math.max(0, same - (c.hypo ? 0 : 1)) };
 }
-/* 2026-12-18 (JB circled "#132=" twice: once as "?", once as a possible logic error): a shared
+/* 2026-12-18 (the review circled "#132=" twice: once as "?", once as a possible logic error): a shared
    rank is said in words. `tieTag` is the one marker for it, in rate ranks and incident ranks. */
 const tieTag = '<span class="tie-tag">tied</span>';
 function rateRankText(c) { const r = rateRankInfo(c); return `#${r.rank}${r.tied ? ' ' + tieTag : ''}`; }
@@ -5683,7 +5691,7 @@ function showCoverageLegend(crewsOrCount, duo) {
   // with no unit a reader could check). Cells are equal-sized; nothing is demand-weighted.
   const tl = crews ? MapView.coverageCellTally(crews, STATE.plKey, duo ? coverageGroupOf : null) : null;
   const pct = (n) => tl.reach ? Math.round(n / tl.reach * 100) + '%' : '—';
-  // 2026-12-18 (JB: "interesting, but not useful in its current format ... assess visually"):
+  // 2026-12-18 (review: "interesting, but not useful in its current format ... assess visually"):
   // the paragraph of counts is now one share bar; the exact counts sit behind the i dot.
   const w = (n) => tl.reach ? (n / tl.reach * 100).toFixed(2) + '%' : '0%';
   const cellNote = 'Map cells are about 27 mi across. Every cell counts the same: there is no demand weighting.';
@@ -6389,7 +6397,7 @@ function incidentArmed() { return STATE.mode === 'incident'; }
 function syncIncidentBar() {
   const active = incidentArmed() || !!STATE.incidentPin;
   const armed = incidentArmed(), pin = STATE.incidentPin;
-  // 2026-12-18 (JB): the card under the button only says how to place or move the pin. The
+  // 2026-12-18 (review): the card under the button only says how to place or move the pin. The
   // filters (mob time, ring) and the pin actions sit above the ranked list they act on, and
   // only once there is a list — see mountIncidentBox().
   $('incident-controls').hidden = !armed;
@@ -6872,7 +6880,7 @@ function buildGlossary() {
     term('Rate rank', 'Each crew’s position when its contract year’s crews are sorted by hourly rate (1 = lowest; 802 crews in FY2025, 880 in FY2026). It counts price only, across the whole field: crews that charge the same rate share one rank (marked “tied”) wherever they are based, and the next rate skips past them. The crew panel says how many share the rate. Distinct from a crew’s rank <i>at a point</i>, which adds travel (see Incident ranking and Crew coverage).'),
     term('DDP / DDL', 'Designated Dispatch Point — the crew’s home lat/lng, the origin for every distance calculation. DDL is the human-readable dispatch location/address text shown in the detail panel.'),
     term('Shared DDP', 'Multiple crews based at the same coordinates. The map shows one marker (colored by the cheapest crew there); click it to open a list and pick a specific crew.'),
-    term('Home company', 'The company the map is run for (Torres Contracting to start with). Its crews carry a violet ring on the map and a violet mark in the crew list and the rate chart; the card under the search box opens its company panel. A crew panel’s company name opens that company’s panel, and any company panel offers <b>Set as home</b>. The choice is remembered in this browser and never affects a ranking.'),
+    term('Home company', 'The company you point the map at. None is set when the map opens: choose one from the list under the search box. Its crews carry a violet ring on the map and a violet mark in the crew list and the rate chart; the card under the search box opens its company panel. A crew panel’s company name opens that company’s panel, and any company panel offers <b>Set as home</b>. The choice lasts for this visit only (it is not stored, so it is asked again the next time the map is opened) and never affects a ranking.'),
     term('Company panel', 'A read-only summary of one company in the active contract year: crew count, rate range and median against the field, crews per rate tier, and its crews lowest rate first. Buttons filter the list and map to it or open <b>Coverage</b> with its crews selected.'),
     term('Rate chart', 'The bars above the hourly-rate slider count crews per $1 of rate, stacked in the tier colors; bars outside the selected range fade and the dashed line is the field median. A violet foot marks the dollars where the home company has crews.'),
     term('Workspace tabs', 'Crew, company, incident, hypothetical, coverage, planner and dossier panels share one workspace next to the crew list and show <b>one at a time</b>. When two or more are open a row of tabs switches between them; <kbd>Esc</kbd> closes the one in front and brings back the one used before it. While the Planner is in front, picking another crew changes the Planner’s subject and keeps the Planner there.'),
@@ -6957,15 +6965,17 @@ function capitalize(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
 
 /* ============================================================
    Home company + company panel (2026-11-15, from the UI v2 preview)
-   The company the map is run for (Torres Contracting by default; any company panel offers
-   "Set as home"). Matched across contract years by a normalised key, because FY2025 says
-   "Torres Contracting" and FY2026 "Torres Contracting, Inc.". Display only: it marks crews
-   (violet), opens a summary panel and pre-fills Coverage. It never feeds a ranking.
+   The company the user points the map at. There is no default and the choice is not stored:
+   every visit starts with none, and the user picks one from the list under the search box
+   (or "Set as home" in any company panel). Matched across contract years by a normalised
+   key, because the two rate sheets can spell one company differently ("… Contracting" and
+   "… Contracting, Inc."). Display only: it marks crews (violet), opens a summary panel and
+   pre-fills Coverage. It never feeds a ranking.
    ============================================================ */
-const HOME_DEFAULT = 'torres contracting';
 const ICON_HOME = '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/></svg>';
 const ICON_CHEV_R = '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
-let homeKey = lsGet(HOME_LS) || HOME_DEFAULT;
+let homeKey = null;              // normalised key of the chosen company; null until the user picks one
+lsDel(HOME_LS);                  // a choice stored by an earlier version is dropped
 let companyOpenName = null;     // company shown in the company panel, or null
 
 function companyKey(name) {
@@ -6977,7 +6987,7 @@ function homeCompanyName() {
   return null;
 }
 function isHomeCrew(c) { return !!c && !c.hypo && companyKey(c.company) === homeKey; }
-/* "Torres Contracting, Inc." → "Torres Contracting" (legal suffix dropped, nothing else). */
+/* "Acme Contracting, Inc." → "Acme Contracting" (legal suffix dropped, nothing else). */
 function plainCompany(name) { return String(name || '').replace(/,?\s*\b(inc|llc|l\.l\.c|corp|ltd)\b\.?\s*$/i, '').trim() || name; }
 function medianOf(vals) {
   const v = vals.slice().sort((a, b) => a - b), n = v.length;
@@ -7077,6 +7087,7 @@ function renderHomeCard() {
     keyLine.hidden = !name;
     if (name) keyLine.innerHTML = `<span class="ldot ring"></span><span>Ringed dot = <b>${esc(plainCompany(name))}</b> (home company)</span>`;
   }
+  renderHomePick(!name);
   if (!name) { card.hidden = true; return; }
   const f = companyFacts(name);
   card.innerHTML = `<span class="hc-ic">${ICON_HOME}</span>
@@ -7087,14 +7098,24 @@ function renderHomeCard() {
   card.setAttribute('aria-label', `Home company: ${name}, ${f.crews.length} crews, rates from ${fmtRate(f.min)}. Open its panel.`);
   card.hidden = false;
 }
+/* No home company yet (or none in this contract year): the card gives way to a list of every
+   company on the rate sheet. Picking one sets it for this visit only. */
+function renderHomePick(show) {
+  const box = $('home-pick'), sel = $('home-select');
+  if (!box || !sel) return;
+  box.hidden = !show;
+  if (!show) return;
+  sel.innerHTML = '<option value="">Choose your home company…</option>' +
+    companyList().map(c => `<option value="${esc(c.name)}">${esc(c.name)} · ${c.count} crew${c.count === 1 ? '' : 's'}</option>`).join('');
+  sel.value = '';
+}
 function setHomeCompany(name) {
   homeKey = companyKey(name);
-  lsSet(HOME_LS, homeKey);
   renderHomeCard();
   applyFiltersAndRender();          // list accents + map rings (icons are rebuilt by the filter pass)
   renderRateHist();
   if (companyOpenName) renderCompanyPanel();
-  toast(`${name} is now the home company — its crews are marked in violet on the map and in the list.`, { kind: 'ok' });
+  toast(`${name} is now the home company for this visit: its crews are marked in violet on the map and in the list.`, { kind: 'ok' });
 }
 
 function openCompany(name) {

@@ -1187,7 +1187,14 @@ details.assume > div { margin-top: 5px; color: var(--text-faint); line-height: 1
 .app-tip .tip-t { color: rgba(232,237,247,.86); }
 @keyframes tip-in { from { opacity: 0; transform: translateY(-3px); } }
 
-/* ---------- Home company card ---------- */
+/* ---------- Home company: the list shown until one is chosen, then the card ---------- */
+.home-pick {
+  display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 8px 10px 10px 11px;
+  background: var(--home-tint); border: 1px dashed var(--home-line); border-radius: 10px;
+}
+.home-pick[hidden] { display: none; }
+.home-pick .hp-label { font-size: 10px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--home-text); }
+.home-pick .input { width: 100%; }
 .home-card {
   display: flex; align-items: center; gap: 11px; width: 100%; padding: 9px 10px 9px 11px; text-align: left;
   background: var(--home-tint); color: var(--text); border: 1px solid var(--home-line); border-radius: 10px;
@@ -1732,7 +1739,7 @@ tr.cmp-flash td { animation: cmpFlash 1.6s ease-out 1; }
 }
 
 /* ============================================================
-   2026-12-18 — fixes JB circled in the review gallery
+   2026-12-18 — fixes circled in the review gallery
    ============================================================ */
 /* The Available pill names the contract year only while the sidebar (which holds the year
    switch) is collapsed, so the year is never shown twice a few pixels apart. */

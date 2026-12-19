@@ -14,7 +14,8 @@ and a data-sources list.
 
 **Where to start.** The **Guide** button in the toolbar (or `G`, or the "Dispatch Intelligence"
 title) opens a panel of questions ("What do you want to know?"); each opens its tool already
-pointed at the home company (Torres Contracting by default; any company can be set as home). The
+pointed at the home company once one is chosen (there is no default; until then the Guide's first
+entry asks for it). The
 Guide never opens by itself: a first visit shows a small "New here? Open the guide" pointer, which
 goes away once the Guide is opened or the pointer is dismissed (`?nostart` suppresses it). If the FY2025 file is missing or damaged the app still
 opens with FY2026 and says why; the year switch and Compare are then off.
@@ -163,9 +164,10 @@ the Analyze / Overlays buttons) show a short methodology note on hover or keyboa
 underlined terms also open on click. The notes are the `TIPS` table in `js/ui.js`, condensed from
 the Help text.
 
-The **home company** (Torres Contracting to start with; any company panel has **Set as home**) is a
-display preference kept in this browser: a violet ring on its dots, a violet mark in the list and
-the rate chart. It never affects a ranking.
+The **home company** is chosen by the user on each visit: there is no default and the choice is
+not stored. Until one is chosen, a list of every company sits under the search box (any company
+panel also has **Set as home**). It is a display preference: a violet ring on its dots, a violet
+mark in the list and the rate chart. It never affects a ranking.
 
 ## Keyboard shortcuts
 

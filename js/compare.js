@@ -204,7 +204,7 @@ export function buildCompare(from, to) {
       // ---- rate ladder: the like-for-like company comparison ----
       ladder_from: lf, ladder_to: lt,
       // Average rate per crew over EVERY crew the company fields that year, whichever id each
-      // carries (2026-12-18, JB: ids interchange, so a per-id change says nothing about a
+      // carries (2026-12-18 review: ids interchange, so a per-id change says nothing about a
       // company; "assess all the crews from the company year over year").
       mean_from: lf ? round(mean(lf.rates)) : null, mean_to: lt ? round(mean(lt.rates)) : null,
       d_mean: lf && lt ? round(mean(lt.rates) - mean(lf.rates)) : null,

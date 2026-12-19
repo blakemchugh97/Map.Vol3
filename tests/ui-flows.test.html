@@ -118,6 +118,35 @@
         eq($('crew-count').textContent, '880 crews', 'list count');
       });
 
+      /* ---------- home company: none by default, chosen on each visit (2026-12-19) ---------- */
+      const FIXTURE_HOME = 'Torres Contracting, Inc.';   // the 26-crew company the checks below use as their example
+      const pickHome = (name) => { const s = $('home-select'); s.value = name; s.dispatchEvent(new w.Event('change')); };
+      await test('home company: none when the map opens; nothing is stored; the list under the search box and the Guide ask for it', async () => {
+        eq(w.localStorage.getItem('t2c_home_company'), null, 'no home company is stored');
+        assert($('home-card').hidden, 'no home card before a company is chosen');
+        assert(visible($('home-pick')), 'the list of companies shows instead');
+        const opts = [...$('home-select').options];
+        eq(opts[0].value, '', 'the list starts on "choose", not on a company');
+        eq($('home-select').value, '', 'and nothing is pre-selected');
+        eq(opts.length - 1, new Set(C.DATA.crews.filter(c => !c.hypo).map(c => c.company)).size, 'one entry per company on the rate sheet');
+        eq(d.querySelectorAll('.crew-item.home').length, 0, 'no crew in the list carries a home mark');
+        assert(crewMarkers().every(m => !m.options.icon.options.html.includes(' home')), 'no dot on the map is ringed');
+        assert($('map-key-home').hidden, 'the map key has no home line');
+        click('btn-guide');
+        const qs = [...d.querySelectorAll('#start-panel .start-q b')].map(b => b.textContent);
+        eq(qs[0], 'Choose your home company', 'the Guide asks for it first');
+        assert(!qs.some(t => /How does .* stand\?/.test(t)), 'and names no company');
+        d.querySelector('#start-panel [data-start="home"]').click();
+        assert($('start-panel').hidden && d.activeElement === $('home-select'), 'that entry leads to the list');
+        pickHome(FIXTURE_HOME);
+        assert($('home-pick').hidden && !$('home-card').hidden && /Torres Contracting/.test($('home-card').textContent), 'choosing a company swaps the list for its card');
+        eq(w.localStorage.getItem('t2c_home_company'), null, 'the choice is not stored, so the next visit asks again');
+        assert(d.querySelectorAll('.crew-item.home').length > 0, 'its crews are now marked');
+      });
+      // The checks below use the fixture company as the home company. With ?only= the check
+      // above may be skipped, so the choice is made here either way.
+      if ($('home-card').hidden) pickHome(FIXTURE_HOME);
+
       /* ---------- incident placement (the click-trap regression) ---------- */
       await test('incident: armed → crosshair + hint; placed → map back to normal clicking', async () => {
         await reset();
@@ -620,7 +649,7 @@
         assert(bins().some(b => b.classList.contains('home')), 'the home company is marked on the chart');
       });
 
-      await test('home company: card → company panel; crews are marked; Set as home moves the mark and is remembered', async () => {
+      await test('home company: card → company panel; crews are marked; Set as home moves the mark and is not stored', async () => {
         await reset();
         const torres = C.DATA.crews.filter(c => c.company === 'Torres Contracting, Inc.');
         assert(!$('home-card').hidden && /Torres Contracting/.test($('home-card').textContent), 'home card names Torres');
@@ -641,12 +670,12 @@
         assert(/Dust Busters Plus/.test(d.querySelector('#company-panel .panel-title').textContent), 'a crew\'s company name opens that company');
         d.querySelector('#company-panel [data-co="sethome"]').click();
         assert(/Dust Busters Plus/.test($('home-card').textContent), 'the home card follows');
-        eq(w.localStorage.getItem('t2c_home_company'), 'dust busters plus', 'remembered');
+        eq(w.localStorage.getItem('t2c_home_company'), null, 'not stored');
         assert(d.querySelector('.crew-item[data-id="T2C307"]').classList.contains('home'), 'the list mark moved');
         selectByList(torres[0].id);
         d.querySelector('#detail-panel [data-company]').click();
         d.querySelector('#company-panel [data-co="sethome"]').click();
-        eq(w.localStorage.getItem('t2c_home_company'), 'torres contracting', 'restored');
+        assert(/Torres Contracting/.test($('home-card').textContent), 'restored');
       });
 
       await test('rate desert keeps the tier colours on the crew dots; the legend can gray them; the moat still grays them', async () => {
@@ -1104,7 +1133,7 @@
       });
       /* ---------- layout at other widths ---------- */
       /* ---------- second pass (2026-11-30) ---------- */
-      /* ---------- fixes JB circled in the review gallery (2026-12-18) ---------- */
+      /* ---------- fixes circled in the review gallery (2026-12-18) ---------- */
       await test('planner rate answer: a chart of the exact curves with the limit marked, the table on request (and it stays open); the cost gap explains itself in one line', async () => {
         await reset();
         selectByList('T2C230');
