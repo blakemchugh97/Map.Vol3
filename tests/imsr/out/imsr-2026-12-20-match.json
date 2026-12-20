@@ -1,9 +1,9 @@
 {
-  "matched_at": "2026-12-18T19:37:41.947220+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-12-18-extracted.json",
-  "imsr_date": "2026-12-18",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-18.json",
-  "layer_records": 372,
+  "matched_at": "2026-12-20T19:11:58.183465+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-20-extracted.json",
+  "imsr_date": "2026-12-20",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-20.json",
+  "layer_records": 201,
   "extractor_unverified": true,
   "summary": {
     "imsr_incidents": 1,
@@ -13,7 +13,7 @@
     "weak": 0,
     "ambiguous": 0,
     "no_match": 0,
-    "layer_only_count": 371
+    "layer_only_count": 200
   },
   "failure_reasons": {},
   "results": [
@@ -48,12 +48,6 @@
   ],
   "layer_only_sample": [
     {
-      "ufi": "2026-NVWID-020620",
-      "name": "McConnell",
-      "state": "NV",
-      "acres": 33816
-    },
-    {
       "ufi": "2026-CALPF-002475",
       "name": "Plaskett",
       "state": "CA",
@@ -78,6 +72,12 @@
       "acres": 1016
     },
     {
+      "ufi": "2026-TXTXS-2610510",
+      "name": "Rx Newton 0510",
+      "state": "TX",
+      "acres": 939
+    },
+    {
       "ufi": "2026-UTUWF-200860",
       "name": "Cold Springs RX",
       "state": "UT",
@@ -96,16 +96,16 @@
       "acres": 821
     },
     {
-      "ufi": "2026-COSJF-000985",
-      "name": "Swiss Roll",
-      "state": "CO",
-      "acres": 777
+      "ufi": "2026-IDSWS-001366",
+      "name": "RX UPPER SHIRTS",
+      "state": "ID",
+      "acres": 800
     },
     {
-      "ufi": "2026-ORBUD-002761",
-      "name": "Ruby Springs RX",
-      "state": "OR",
-      "acres": 747
+      "ufi": "2026-COGMF-000315",
+      "name": "Bald Piles Rx",
+      "state": "CO",
+      "acres": 700
     }
   ]
 }
