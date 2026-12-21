@@ -1,9 +1,9 @@
 {
-  "matched_at": "2026-12-19T19:02:23.490453+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-12-19-extracted.json",
-  "imsr_date": "2026-12-19",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-19.json",
-  "layer_records": 249,
+  "matched_at": "2026-12-21T22:27:50.439950+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-21-extracted.json",
+  "imsr_date": "2026-12-21",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-21.json",
+  "layer_records": 187,
   "extractor_unverified": true,
   "summary": {
     "imsr_incidents": 1,
@@ -13,7 +13,7 @@
     "weak": 0,
     "ambiguous": 0,
     "no_match": 0,
-    "layer_only_count": 248
+    "layer_only_count": 186
   },
   "failure_reasons": {},
   "results": [
@@ -60,6 +60,12 @@
       "acres": 2060
     },
     {
+      "ufi": "2026-MTFHA-000179",
+      "name": "Bras",
+      "state": "MT",
+      "acres": 1688
+    },
+    {
       "ufi": "2026-TXBRR-000444",
       "name": "BRR FY 27 Butterfly RX",
       "state": "TX",
@@ -100,12 +106,6 @@
       "name": "RX UPPER SHIRTS",
       "state": "ID",
       "acres": 800
-    },
-    {
-      "ufi": "2026-COGMF-000315",
-      "name": "Bald Piles Rx",
-      "state": "CO",
-      "acres": 700
     }
   ]
 }

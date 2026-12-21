@@ -1,10 +1,10 @@
 {
   "meta": {
     "source_type": "IMSR_PDF",
-    "source_date": "2026-12-19",
-    "report_label": "IMSR \u2014 2026-12-19 (auto-extracted, UNVERIFIED)",
+    "source_date": "2026-12-21",
+    "report_label": "IMSR \u2014 2026-12-21 (auto-extracted, UNVERIFIED)",
     "parser_version": "imsr_extract.py 0.2.0",
-    "ingested_at": "2026-12-19T19:02:23.131356+00:00",
+    "ingested_at": "2026-12-21T22:27:50.139235+00:00",
     "is_fixture": false,
     "notes": "Auto-extracted from the PDF text layer. UNVERIFIED machine output - a populated field is NOT a verified field. Diff against a hand-verified fixture before trusting anything.",
     "verification": {
@@ -19,7 +19,7 @@
       "gacc": "SWCC",
       "gacc_name": "Southwest",
       "preparedness_level": 1,
-      "date": "2026-12-19"
+      "date": "2026-12-21"
     }
   ],
   "national_resource_totals_daily": {},
@@ -29,7 +29,7 @@
       "incident_name": "Marsh 2",
       "gacc": "SWCC",
       "state": "AZ",
-      "date": "2026-12-19",
+      "date": "2026-12-21",
       "size_acres": 908,
       "percent_contained": 85,
       "resources": {
