@@ -1,9 +1,9 @@
 {
-  "matched_at": "2026-12-20T19:11:58.183465+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-12-20-extracted.json",
-  "imsr_date": "2026-12-20",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-20.json",
-  "layer_records": 201,
+  "matched_at": "2026-12-22T20:44:56.690423+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-22-extracted.json",
+  "imsr_date": "2026-12-22",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-22.json",
+  "layer_records": 193,
   "extractor_unverified": true,
   "summary": {
     "imsr_incidents": 1,
@@ -13,7 +13,7 @@
     "weak": 0,
     "ambiguous": 0,
     "no_match": 0,
-    "layer_only_count": 200
+    "layer_only_count": 192
   },
   "failure_reasons": {},
   "results": [
@@ -48,22 +48,16 @@
   ],
   "layer_only_sample": [
     {
-      "ufi": "2026-CALPF-002475",
-      "name": "Plaskett",
-      "state": "CA",
-      "acres": 29993
-    },
-    {
       "ufi": "2026-FLFLS-260601105",
       "name": "BEE HAVEN (2) (24-06)",
       "state": "FL",
       "acres": 2060
     },
     {
-      "ufi": "2026-TXBRR-000444",
-      "name": "BRR FY 27 Butterfly RX",
-      "state": "TX",
-      "acres": 1094
+      "ufi": "2026-MTFHA-000179",
+      "name": "Bras",
+      "state": "MT",
+      "acres": 1688
     },
     {
       "ufi": "2026-TXHGR-000422",
@@ -106,6 +100,12 @@
       "name": "Bald Piles Rx",
       "state": "CO",
       "acres": 700
+    },
+    {
+      "ufi": "2026-CORGF-001966",
+      "name": "RX - Race Piles",
+      "state": "CO",
+      "acres": 687
     }
   ]
 }

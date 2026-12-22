@@ -1,7 +1,7 @@
 {
   "meta": {
-    "source_date": "2026-12-21",
-    "generated_at": "2026-12-21T22:27:50.459914+00:00",
+    "source_date": "2026-12-22",
+    "generated_at": "2026-12-22T20:44:56.708286+00:00",
     "generator": "tools/imsr_build_live.py",
     "review_only": true,
     "note": "CURATED current-day IMSR data for the live app. EXACT-tier incidents only; weak/ambiguous/unmatched excluded. UNVERIFIED review data \u2014 not core app truth.",
@@ -20,7 +20,7 @@
   "exact_incidents": {
     "2026-AZCRD-001093": {
       "tier": "EXACT",
-      "report_date": "2026-12-21",
+      "report_date": "2026-12-22",
       "imsr_id": "AZ-CRD/Marsh 2",
       "imsr_name": "Marsh 2",
       "layer_name": "Marsh 2",
