@@ -1,6 +1,6 @@
 ===== PAGE 1 =====
 Incident Management Situation Report 
-Monday December 21, 2026 – 0730 MDT 
+Wednesday December 23, 2026 – 0730 MST 
 National Preparedness Level 1 
  
  
@@ -23,13 +23,13 @@ GBCC 1 0 0 0 0 0 0 0
 SWCC 1 1 908 0 4 0 15 0 
 RMCC 1 0 0 0 0 0 0 0 
 EACC 1 0 0 0 0 0 0 0 
-SACC 1 3 2,368 1 6 1 51 2 
-Total --- 4 3,276 1 10 1 66 2 
+SACC 1 2 2,066 0 5 1 43 -8 
+Total --- 3 2,974 0 9 1 58 -8 
  
 Fire Activity and Teams Assigned Totals 
-Initial attack activity:  Light (14 fires) 
-New large incidents: 0 
-Large fires contained: 0 
+Initial attack activity:  Light (40 fires) 
+New large incidents: 2 
+Large fires contained: 2 
 Uncontained large fires:  1 
 CIMTs committed: 0 
 NIMOs committed: 0 
@@ -40,11 +40,21 @@ New fires: 0
 New large incidents: 0 
 Uncontained large fires: 1 
  
-Marsh 2, Colorado River District, BLM. Seventeen miles north of Yuma, AZ. Brush and timber. No new 
-information. Last narrative report unless new information is received. 
- 
 Incident Name  Unit  Total Acres  Chge in Acres  %  Ctn  Est  Total PPL  Chge in PPL  Crw  Eng  Heli  Strc Lost  $$ CTD  Origin Own  
 Marsh 2 AZ-CRD 908 --- 85 Ctn UNK 15 --- 0 4 0 0 163K BLM 
+CRD – Colorado River District, BLM 
+ 
+ 
+Eastern Area (PL 1)   
+Fire Activity and Teams Assigned Totals 
+New fires: 0 
+New large incidents: 2 
+Uncontained large fires: 0 
+ 
+Incident Name  Unit  Total Acres  Chge in Acres  %  Ctn  Est  Total PPL  Chge in PPL  Crw  Eng  Heli  Strc Lost  $$ CTD  Origin Own  
+* Carbon WV-WVS 168 --- 100 Ctn --- 5 --- 0 0 0 0 2K ST 
+* Gauley Mine Seam WV-WVS 284 --- 100 Ctn --- 2 --- 0 0 0 0 1K ST 
+WVS – West Virginia DOF 
  
 ===== PAGE 3 =====
 Fires and Acres Yesterday (by Protection): 
@@ -53,9 +63,9 @@ Alaska FIRES 0 0 0 0 0 0 0
 Alaska ACRES 0 0 0 0 0 0 0 
 Northwest FIRES 0 0 0 0 0 0 0 
 Northwest ACRES 0 0 0 0 0 0 0 
-Northern California FIRES 0 0 0 0 2 0 2 
+Northern California FIRES 0 0 0 0 0 0 0 
 Northern California ACRES 0 0 0 0 0 0 0 
-Southern California FIRES 0 0 0 0 3 2 5 
+Southern California FIRES 0 0 0 0 2 0 2 
 Southern California ACRES 0 0 0 0 0 0 0 
 Northern Rockies FIRES 0 0 0 0 0 0 0 
 Northern Rockies ACRES 0 0 0 0 0 0 0 
@@ -63,14 +73,14 @@ Great Basin FIRES 0 0 0 0 0 0 0
 Great Basin ACRES 0 0 0 0 0 0 0 
 Southwest FIRES 0 0 0 0 0 0 0 
 Southwest ACRES 0 0 0 0 0 0 0 
-Rocky Mountain FIRES 0 0 0 0 1 1 2 
-Rocky Mountain ACRES 0 0 0 0 1 0 1 
+Rocky Mountain FIRES 0 0 0 0 0 0 0 
+Rocky Mountain ACRES 0 0 0 0 0 0 0 
 Eastern Area FIRES 0 0 0 0 0 0 0 
 Eastern Area ACRES 0 0 0 0 0 0 0 
-Southern Area FIRES 0 0 0 0 5 0 5 
-Southern Area ACRES 0 0 0 0 42 0 42 
-TOTAL FIRES:  0 0 0 0 11 3 14 
-TOTAL ACRES:  0 0 0 0 43 0 43 
+Southern Area FIRES 0 0 0 0 38 0 38 
+Southern Area ACRES 0 0 0 0 77 0 77 
+TOTAL FIRES:  0 0 0 0 40 0 40 
+TOTAL ACRES:  0 0 0 0 77 0 77 
  
 ===== PAGE 4 =====
 Fires and Acres Year-to-Date (by Protection): 
@@ -79,28 +89,28 @@ Alaska FIRES 0 149 0 0 231 41 421
 Alaska ACRES 0 36,761 0 0 52,184 12 88,957 
 Northwest FIRES 284 316 27 53 2,019 909 3,608 
 Northwest ACRES 310,556 1,978,262 34,141 19,039 566,838 519,618 3,428,454 
-Northern California FIRES 62 18 2 35 2,566 438 3,121 
-Northern California ACRES 7,736 70,418 5 53 20,214 8,381 106,807 
-Southern California FIRES 10 87 5 46 3,654 411 4,213 
+Northern California FIRES 62 18 2 35 2,568 440 3,125 
+Northern California ACRES 7,736 70,418 5 53 20,216 8,241 106,669 
+Southern California FIRES 10 87 5 46 3,657 412 4,217 
 Southern California ACRES 2 9,455 4 25,604 147,164 54,356 236,584 
 Northern Rockies FIRES 633 100 9 26 1,625 594 2,987 
 Northern Rockies ACRES 23,035 9,050 637 112 72,468 115,660 220,961 
 Great Basin FIRES 46 1,184 3 45 1,078 542 2,898 
 Great Basin ACRES 3,172 1,230,035 2 784 283,315 423,283 1,940,592 
-Southwest FIRES 700 624 5 30 830 1,045 3,234 
-Southwest ACRES 3,645 7,326 7,131 806 84,753 113,639 217,299 
+Southwest FIRES 701 624 5 30 830 1,045 3,235 
+Southwest ACRES 3,645 7,326 7,131 806 84,753 113,639 217,300 
 Rocky Mountain FIRES 193 508 17 34 2,116 463 3,331 
 Rocky Mountain ACRES 1,685 35,905 3,964 1,411 1,330,963 211,501 1,585,429 
-Eastern Area FIRES 223 0 33 28 10,114 444 10,842 
-Eastern Area ACRES 1,086 0 345 75 87,791 87,395 176,692 
-Southern Area FIRES 1,216 2 144 189 40,706 955 43,212 
-Southern Area ACRES 88,988 72 60,937 84,149 1,299,060 91,863 1,625,069 
-TOTAL FIRES:  3,367 2,988 245 486 64,939 5,842 77,867 
-TOTAL ACRES:  439,904 3,377,284 107,166 132,033 3,944,750 1,625,709 9,626,845 
+Eastern Area FIRES 223 0 33 28 11,185 445 11,914 
+Eastern Area ACRES 1,086 0 345 75 88,620 87,397 177,522 
+Southern Area FIRES 1,220 2 144 191 40,788 955 43,300 
+Southern Area ACRES 88,996 72 60,937 84,149 1,299,670 91,863 1,625,686 
+TOTAL FIRES:  3,372 2,988 245 488 66,097 5,846 79,036 
+TOTAL ACRES:  439,912 3,377,284 107,166 132,033 3,946,190 1,625,570 9,628,155 
  
 Ten Year Average Quantity % of Ten Year Average 
-Fires (2016 – 2025 as of today) 59,640 131% 
-Acres (2016 – 2025 as of today) 6,962,462 138% 
+Fires (2016 – 2025 as of today) 59,946 132% 
+Acres (2016 – 2025 as of today) 6,956,435 138% 
  
  
 Cumulative acres shown in the Active Incident Resource Summary Table may not be reflected in the 
@@ -113,16 +123,6 @@ changes in agency YTD fires and acres reflect more accurate mapping or reporting
  
 ===== PAGE 5 =====
 Predictive Services Discussion:  
- 
-A cold front will move through the Intermountain West today, with scattered to widespread showers across much 
-of the West. Snow levels will be 1,000 to 2,000 feet in the northern Intermountain West, with snow levels falling 
-from near 7,000 feet to 3,000 to 4,000 feet in the southern half of the West behind the cold front. Snow in the 
-mountains will be light to moderate overall, but heavier snow is likely in the Wasatch and San Juan Mountains. 
-Temperatures will cool to below normal in much of the West, but well above normal temperatures are expected 
-in the Midwest, with warming temperatures across much of the eastern U.S. Scattered showers will move into 
-the Lower Mississippi Valley due to moist southerly flow off the Gulf. Very cold air will continue across most of 
-Alaska, but a warm front will move into southwest Alaska with widespread light to moderate snowfall. Trade 
-winds remain weak in Hawai’i with numerous showers for windward areas and scattered showers in the lee. 
  
 National Predictive Services Outlook (7-Day Significant Fire Potential Outlook) 
  
