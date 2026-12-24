@@ -1,9 +1,9 @@
 {
-  "matched_at": "2026-12-22T20:44:56.690423+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-12-22-extracted.json",
-  "imsr_date": "2026-12-22",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-22.json",
-  "layer_records": 193,
+  "matched_at": "2026-12-24T20:31:17.760162+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-24-extracted.json",
+  "imsr_date": "2026-12-24",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-24.json",
+  "layer_records": 203,
   "extractor_unverified": true,
   "summary": {
     "imsr_incidents": 1,
@@ -13,7 +13,7 @@
     "weak": 0,
     "ambiguous": 0,
     "no_match": 0,
-    "layer_only_count": 192
+    "layer_only_count": 202
   },
   "failure_reasons": {},
   "results": [
@@ -48,6 +48,12 @@
   ],
   "layer_only_sample": [
     {
+      "ufi": "2026-MSMNF-000723",
+      "name": "Range 47",
+      "state": "MS",
+      "acres": 2378.77
+    },
+    {
       "ufi": "2026-FLFLS-260601105",
       "name": "BEE HAVEN (2) (24-06)",
       "state": "FL",
@@ -72,12 +78,6 @@
       "acres": 939
     },
     {
-      "ufi": "2026-UTUWF-200860",
-      "name": "Cold Springs RX",
-      "state": "UT",
-      "acres": 904
-    },
-    {
       "ufi": "2026-MTLNF-260581",
       "name": "RX D7 Second Skinny Landings",
       "state": "MT",
@@ -96,16 +96,16 @@
       "acres": 800
     },
     {
+      "ufi": "2026-CORGF-001975",
+      "name": "RX - Spruce Stewardship Sub 1",
+      "state": "CO",
+      "acres": 774
+    },
+    {
       "ufi": "2026-COGMF-000315",
       "name": "Bald Piles Rx",
       "state": "CO",
       "acres": 700
-    },
-    {
-      "ufi": "2026-CORGF-001966",
-      "name": "RX - Race Piles",
-      "state": "CO",
-      "acres": 687
     }
   ]
 }
