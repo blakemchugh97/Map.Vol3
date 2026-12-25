@@ -4,11 +4,18 @@
    ============================================================ */
 
 /* ---------- NICC cost model ---------- */
+/* The ranking formula as quoted from the agreement's dispatch clause (C.24(b)(2)) by the
+   project's research brief — the clause text itself is not in the project files, so treat
+   the wording as unverified: a 20-person crew, a 14-hour standard shift, an 8-day
+   assignment, and round-trip air miles at 50 mph. It is a RANKING device only (pay terms
+   differ). The two field names below are historical: `rotation` holds the 14-hour SHIFT
+   and `hoursPerDay` the 8-DAY assignment. Their product (112) is what the formula uses, so
+   swapping the labels changes no number; the names are kept so nothing else moves. */
 export const NICC = {
   crewSize:   20,    // persons
-  speed:      50,    // mph (straight-line air miles assumption)
-  rotation:   14,    // days
-  hoursPerDay: 8,    // hours
+  speed:      50,    // mph, applied to straight-line (air) miles
+  rotation:   14,    // HOURS per standard shift (historical name)
+  hoursPerDay: 8,    // DAYS of the notional assignment (historical name)
   earthRadiusMiles: 3958.8,
   mobBufferHours: 3, // prep/mobilization added to travel time
 };
@@ -44,12 +51,18 @@ export const HYPO_CONFIG = {
 };
 
 /* ---------- Rate tier breakpoints ($/hr) ---------- */
+/* Fixed dollar bands, the SAME in both contract years, so a colour always means the same
+   price (FY2025 and FY2026 can be read on one scale). They are not quantiles of either year
+   and not a contract category. Rates are quoted to the cent, so each band's upper edge is
+   written as the last cent inside it ("$59.50–60.99") instead of an ambiguous "$59.50–61".
+   Every label in the app is generated from this table (2026-11-30, third pass). */
 export const TIERS = {
-  green:  { max: 59.50,    label: 'Under $59.50',  range: '<$59.50',   css: 'green'  },
-  yellow: { max: 61.00,    label: '$59.50 – $61',  range: '$59.50–61', css: 'yellow' },
-  orange: { max: 63.00,    label: '$61 – $63',     range: '$61–63',    css: 'orange' },
-  red:    { max: Infinity, label: '$63+',           range: '$63+',      css: 'red'    },
+  green:  { max: 59.50,    name: 'Green',  label: 'Under $59.50',      range: '<$59.50',      css: 'green'  },
+  yellow: { max: 61.00,    name: 'Yellow', label: '$59.50 to $60.99',  range: '$59.50–60.99', css: 'yellow' },
+  orange: { max: 63.00,    name: 'Orange', label: '$61.00 to $62.99',  range: '$61–62.99',    css: 'orange' },
+  red:    { max: Infinity, name: 'Red',    label: '$63.00 and up',     range: '$63+',         css: 'red'    },
 };
+export const TIER_ORDER = ['green', 'yellow', 'orange', 'red'];
 export const TIER_COLORS = { green: '#2dd47f', yellow: '#eab308', orange: '#f97316', red: '#f05252' };
 
 /* ---------- Contract years ----------
@@ -75,6 +88,15 @@ export const ZONE_SIM = {
   minRadius: 50,
   maxRadius: 800,
   points: 100,
+  // Count only sample points on US land. The sunflower grid fills the whole disc, so for
+  // a coastal / border crew a share of the points fell in the Pacific, Canada or Mexico —
+  // places no dispatch can happen, and where the crew looks strong only because inland
+  // competitors are far away (FY2026 at 200 mi: 605 of 880 crews had such points, ~21 of
+  // 100 on average; worst case top-10 54% → 32% on land). The moat, coverage, cushion and
+  // sweep cells were already cut to US land; this brings the radius simulation and the
+  // planner's optimizer / finder onto the same domain. Set false to restore the old
+  // whole-disc sampling.
+  landMask: true,
   threatThreshold: 0.30, // crew must beat selected in >=30% of points to be a "threat"
   maxThreats: 8,
   sampleDotsOnMap: 20,
@@ -139,7 +161,10 @@ export const MOAT_CONFIG = {
 // Tighter low/high band ($58-$64) gives contrast around the ~$61 median.
 export const DESERT_CONFIG = {
   cellDegrees:    1.0,    // ~70mi cells (coarser, but sub-sampled)
-  samplesPerCell: 6,      // sampled incident points per cell, then averaged
+  samplesPerCell: 4,      // sampled incident points per cell (a 2×2 sub-grid), then averaged.
+                          //   Was "6", but the sampler lays out round(√n)² points, so 6 always
+                          //   produced 2×2 = 4 — the legend/glossary over-stated it. 4 is the
+                          //   SAME computation, now labelled truthfully.
   topN:           15,     // avg rate of cheapest N survivors
   lowRate:        58,     // <= this: cheap field dominates (teal)
   highRate:       64,     // >= this: strong rate desert (orange)
@@ -335,6 +360,13 @@ export function applyPlSliderToFiltering(baseKeepFraction, sliderValue = STATE.p
 let _keepFractionOverride = null;
 export function setKeepFractionOverride(fn) {
   _keepFractionOverride = (typeof fn === 'function') ? fn : null;
+}
+
+/* Plain words for an EFFECTIVE keep-fraction (preset × intensity slider, or the sit-rep
+   value). Labels that quoted the preset's own text ("~70% of field available") were wrong
+   whenever the intensity slider or sit-rep thinning had moved the real figure. */
+export function keepLabel(keepFraction) {
+  return keepFraction >= 1 ? 'All competitors included' : `~${Math.round(keepFraction * 100)}% of field available`;
 }
 
 /* Effective keepFraction for a PL key, given the current slider state. */
