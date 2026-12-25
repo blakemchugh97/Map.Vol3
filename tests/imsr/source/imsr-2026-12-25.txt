@@ -1,6 +1,6 @@
 ===== PAGE 1 =====
 Incident Management Situation Report 
-Wednesday December 23, 2026 – 0730 MST 
+Friday December 25, 2026 – 0730 MST 
 National Preparedness Level 1 
  
  
@@ -20,16 +20,16 @@ ONCC 1 0 0 0 0 0 0 0
 OSCC 1 0 0 0 0 0 0 0 
 NRCC 1 0 0 0 0 0 0 0 
 GBCC 1 0 0 0 0 0 0 0 
-SWCC 1 1 908 0 4 0 15 0 
+SWCC 1 0 0 0 0 0 0 -15 
 RMCC 1 0 0 0 0 0 0 0 
 EACC 1 0 0 0 0 0 0 0 
-SACC 1 2 2,066 0 5 1 43 -8 
-Total --- 3 2,974 0 9 1 58 -8 
+SACC 1 2 2,066 0 5 1 43 0 
+Total --- 2 2,066 0 5 1 43 -15 
  
 Fire Activity and Teams Assigned Totals 
-Initial attack activity:  Light (40 fires) 
-New large incidents: 2 
-Large fires contained: 2 
+Initial attack activity:  Light (7 fires) 
+New large incidents: 0 
+Large fires contained: 0 
 Uncontained large fires:  1 
 CIMTs committed: 0 
 NIMOs committed: 0 
@@ -44,18 +44,6 @@ Incident Name  Unit  Total Acres  Chge in Acres  %  Ctn  Est  Total PPL  Chge in
 Marsh 2 AZ-CRD 908 --- 85 Ctn UNK 15 --- 0 4 0 0 163K BLM 
 CRD – Colorado River District, BLM 
  
- 
-Eastern Area (PL 1)   
-Fire Activity and Teams Assigned Totals 
-New fires: 0 
-New large incidents: 2 
-Uncontained large fires: 0 
- 
-Incident Name  Unit  Total Acres  Chge in Acres  %  Ctn  Est  Total PPL  Chge in PPL  Crw  Eng  Heli  Strc Lost  $$ CTD  Origin Own  
-* Carbon WV-WVS 168 --- 100 Ctn --- 5 --- 0 0 0 0 2K ST 
-* Gauley Mine Seam WV-WVS 284 --- 100 Ctn --- 2 --- 0 0 0 0 1K ST 
-WVS – West Virginia DOF 
- 
 ===== PAGE 3 =====
 Fires and Acres Yesterday (by Protection): 
 Geographic Area Fires/ Acres BIA BLM FWS NPS ST/OT USFS TOTAL 
@@ -63,9 +51,9 @@ Alaska FIRES 0 0 0 0 0 0 0
 Alaska ACRES 0 0 0 0 0 0 0 
 Northwest FIRES 0 0 0 0 0 0 0 
 Northwest ACRES 0 0 0 0 0 0 0 
-Northern California FIRES 0 0 0 0 0 0 0 
+Northern California FIRES 0 0 0 0 1 0 1 
 Northern California ACRES 0 0 0 0 0 0 0 
-Southern California FIRES 0 0 0 0 2 0 2 
+Southern California FIRES 0 0 0 0 5 0 5 
 Southern California ACRES 0 0 0 0 0 0 0 
 Northern Rockies FIRES 0 0 0 0 0 0 0 
 Northern Rockies ACRES 0 0 0 0 0 0 0 
@@ -77,10 +65,10 @@ Rocky Mountain FIRES 0 0 0 0 0 0 0
 Rocky Mountain ACRES 0 0 0 0 0 0 0 
 Eastern Area FIRES 0 0 0 0 0 0 0 
 Eastern Area ACRES 0 0 0 0 0 0 0 
-Southern Area FIRES 0 0 0 0 38 0 38 
-Southern Area ACRES 0 0 0 0 77 0 77 
-TOTAL FIRES:  0 0 0 0 40 0 40 
-TOTAL ACRES:  0 0 0 0 77 0 77 
+Southern Area FIRES 0 0 0 0 1 0 1 
+Southern Area ACRES 0 0 0 0 5 0 5 
+TOTAL FIRES:  0 0 0 0 7 0 7 
+TOTAL ACRES:  0 0 0 0 5 0 5 
  
 ===== PAGE 4 =====
 Fires and Acres Year-to-Date (by Protection): 
@@ -89,9 +77,9 @@ Alaska FIRES 0 149 0 0 231 41 421
 Alaska ACRES 0 36,761 0 0 52,184 12 88,957 
 Northwest FIRES 284 316 27 53 2,019 909 3,608 
 Northwest ACRES 310,556 1,978,262 34,141 19,039 566,838 519,618 3,428,454 
-Northern California FIRES 62 18 2 35 2,568 440 3,125 
+Northern California FIRES 62 18 2 35 2,569 440 3,126 
 Northern California ACRES 7,736 70,418 5 53 20,216 8,241 106,669 
-Southern California FIRES 10 87 5 46 3,657 412 4,217 
+Southern California FIRES 10 88 5 46 3,663 412 4,224 
 Southern California ACRES 2 9,455 4 25,604 147,164 54,356 236,584 
 Northern Rockies FIRES 633 100 9 26 1,625 594 2,987 
 Northern Rockies ACRES 23,035 9,050 637 112 72,468 115,660 220,961 
@@ -99,18 +87,18 @@ Great Basin FIRES 46 1,184 3 45 1,078 542 2,898
 Great Basin ACRES 3,172 1,230,035 2 784 283,315 423,283 1,940,592 
 Southwest FIRES 701 624 5 30 830 1,045 3,235 
 Southwest ACRES 3,645 7,326 7,131 806 84,753 113,639 217,300 
-Rocky Mountain FIRES 193 508 17 34 2,116 463 3,331 
-Rocky Mountain ACRES 1,685 35,905 3,964 1,411 1,330,963 211,501 1,585,429 
-Eastern Area FIRES 223 0 33 28 11,185 445 11,914 
-Eastern Area ACRES 1,086 0 345 75 88,620 87,397 177,522 
-Southern Area FIRES 1,220 2 144 191 40,788 955 43,300 
-Southern Area ACRES 88,996 72 60,937 84,149 1,299,670 91,863 1,625,686 
-TOTAL FIRES:  3,372 2,988 245 488 66,097 5,846 79,036 
-TOTAL ACRES:  439,912 3,377,284 107,166 132,033 3,946,190 1,625,570 9,628,155 
+Rocky Mountain FIRES 193 509 17 34 2,142 479 3,374 
+Rocky Mountain ACRES 1,685 35,991 3,964 1,411 1,331,186 211,479 1,585,717 
+Eastern Area FIRES 223 0 33 28 11,186 445 11,915 
+Eastern Area ACRES 1,086 0 345 75 88,658 87,395 177,558 
+Southern Area FIRES 1,220 2 144 191 40,801 957 43,315 
+Southern Area ACRES 88,996 72 60,937 84,149 1,299,736 91,918 1,625,808 
+TOTAL FIRES:  3,372 2,990 245 488 66,144 5,864 79,103 
+TOTAL ACRES:  439,912 3,377,370 107,166 132,033 3,946,518 1,625,601 9,628,600 
  
 Ten Year Average Quantity % of Ten Year Average 
-Fires (2016 – 2025 as of today) 59,946 132% 
-Acres (2016 – 2025 as of today) 6,956,435 138% 
+Fires (2016 – 2025 as of today) 60,352 131% 
+Acres (2016 – 2025 as of today) 6,966,398 138% 
  
  
 Cumulative acres shown in the Active Incident Resource Summary Table may not be reflected in the 

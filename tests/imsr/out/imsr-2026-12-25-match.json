@@ -1,23 +1,21 @@
 {
-  "matched_at": "2026-12-23T20:31:24.234893+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-12-23-extracted.json",
-  "imsr_date": "2026-12-23",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-23.json",
-  "layer_records": 208,
+  "matched_at": "2026-12-25T20:28:35.547473+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-25-extracted.json",
+  "imsr_date": "2026-12-25",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-25.json",
+  "layer_records": 203,
   "extractor_unverified": true,
   "summary": {
-    "imsr_incidents": 3,
-    "match_rate_pct": 33.3,
+    "imsr_incidents": 1,
+    "match_rate_pct": 100.0,
     "exact": 1,
     "strong": 0,
     "weak": 0,
     "ambiguous": 0,
-    "no_match": 2,
-    "layer_only_count": 207
+    "no_match": 0,
+    "layer_only_count": 202
   },
-  "failure_reasons": {
-    "no name/unit signal in layer": 2
-  },
+  "failure_reasons": {},
   "results": [
     {
       "imsr_id": "AZ-CRD/Marsh 2",
@@ -46,35 +44,15 @@
         "lng": -114.45529442914919
       },
       "other_candidates": []
-    },
-    {
-      "imsr_id": "WV-WVS/Carbon",
-      "imsr_name": "Carbon",
-      "imsr_unit": "WVWVS",
-      "imsr_state": "WV",
-      "imsr_year": "2026",
-      "final": "NO_MATCH",
-      "reason": "no name/unit signal in layer",
-      "score": 0.0,
-      "signals": null,
-      "matched_layer": null,
-      "other_candidates": []
-    },
-    {
-      "imsr_id": "WV-WVS/Gauley Mine Seam",
-      "imsr_name": "Gauley Mine Seam",
-      "imsr_unit": "WVWVS",
-      "imsr_state": "WV",
-      "imsr_year": "2026",
-      "final": "NO_MATCH",
-      "reason": "no name/unit signal in layer",
-      "score": 0.0,
-      "signals": null,
-      "matched_layer": null,
-      "other_candidates": []
     }
   ],
   "layer_only_sample": [
+    {
+      "ufi": "2026-MSMNF-000723",
+      "name": "Range 47",
+      "state": "MS",
+      "acres": 2378.77
+    },
     {
       "ufi": "2026-FLFLS-260601105",
       "name": "BEE HAVEN (2) (24-06)",
@@ -128,12 +106,6 @@
       "name": "Bald Piles Rx",
       "state": "CO",
       "acres": 700
-    },
-    {
-      "ufi": "2026-CORGF-001966",
-      "name": "RX - Race Piles",
-      "state": "CO",
-      "acres": 687
     }
   ]
 }
