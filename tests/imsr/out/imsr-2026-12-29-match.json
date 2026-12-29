@@ -1,9 +1,9 @@
 {
-  "matched_at": "2026-12-27T19:32:42.321265+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-12-27-extracted.json",
-  "imsr_date": "2026-12-27",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-27.json",
-  "layer_records": 128,
+  "matched_at": "2026-12-29T21:46:31.428571+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-29-extracted.json",
+  "imsr_date": "2026-12-29",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-29.json",
+  "layer_records": 176,
   "extractor_unverified": true,
   "summary": {
     "imsr_incidents": 0,
@@ -13,7 +13,7 @@
     "weak": 0,
     "ambiguous": 0,
     "no_match": 0,
-    "layer_only_count": 128
+    "layer_only_count": 176
   },
   "failure_reasons": {},
   "results": [],
@@ -61,6 +61,12 @@
       "acres": 837
     },
     {
+      "ufi": "2026-WACOF-002153",
+      "name": "TON RX - BAILEY LOST HP",
+      "state": "WA",
+      "acres": 831
+    },
+    {
       "ufi": "2026-NHWMF-000182",
       "name": "Wild River",
       "state": "NH",
@@ -71,12 +77,6 @@
       "name": "RX UPPER SHIRTS",
       "state": "ID",
       "acres": 800
-    },
-    {
-      "ufi": "2026-CORGF-001975",
-      "name": "RX - Spruce Stewardship Sub 1",
-      "state": "CO",
-      "acres": 774
     }
   ]
 }

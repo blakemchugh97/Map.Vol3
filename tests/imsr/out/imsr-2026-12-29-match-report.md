@@ -1,14 +1,14 @@
-# IMSR ↔ incident-layer match — 2026-12-27
+# IMSR ↔ incident-layer match — 2026-12-29
 
-- IMSR source: `tests/imsr/out/imsr-2026-12-27-extracted.json`
-- Layer source: `tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-27.json` (128 records)
+- IMSR source: `tests/imsr/out/imsr-2026-12-29-extracted.json`
+- Layer source: `tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-29.json` (176 records)
 - **Extracted IMSR rows are UNVERIFIED; this measures record MATCHING, not parser or value correctness.**
 
 ## Match summary
 - IMSR incidents compared: **0**
 - Match rate (exact+strong+weak): **0.0%**
 - EXACT **0** · STRONG **0** · WEAK **0** · AMBIGUOUS **0** · NO_MATCH **0**
-- Layer records with no IMSR match: **128** (expected — IMSR lists only large incidents)
+- Layer records with no IMSR match: **176** (expected — IMSR lists only large incidents)
 
 ## Per-incident result
 
@@ -23,6 +23,6 @@
 - 2026-TXTXS-2610510 — Rx Newton 0510 (TX, 939 ac)
 - 2026-AZCRD-001093 — Marsh 2 (AZ, 908 ac)
 - 2026-MTLNF-260581 — RX D7 Second Skinny Landings (MT, 837 ac)
+- 2026-WACOF-002153 — TON RX - BAILEY LOST HP (WA, 831 ac)
 - 2026-NHWMF-000182 — Wild River (NH, 821 ac)
 - 2026-IDSWS-001366 — RX UPPER SHIRTS (ID, 800 ac)
-- 2026-CORGF-001975 — RX - Spruce Stewardship Sub 1 (CO, 774 ac)
