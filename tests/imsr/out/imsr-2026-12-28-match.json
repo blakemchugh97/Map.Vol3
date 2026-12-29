@@ -1,9 +1,9 @@
 {
-  "matched_at": "2026-12-26T19:20:32.624026+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-12-26-extracted.json",
-  "imsr_date": "2026-12-26",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-26.json",
-  "layer_records": 152,
+  "matched_at": "2026-12-29T00:07:53.539197+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-28-extracted.json",
+  "imsr_date": "2026-12-28",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-28.json",
+  "layer_records": 159,
   "extractor_unverified": true,
   "summary": {
     "imsr_incidents": 0,
@@ -13,7 +13,7 @@
     "weak": 0,
     "ambiguous": 0,
     "no_match": 0,
-    "layer_only_count": 152
+    "layer_only_count": 159
   },
   "failure_reasons": {},
   "results": [],

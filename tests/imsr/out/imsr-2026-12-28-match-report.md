@@ -1,14 +1,14 @@
-# IMSR ↔ incident-layer match — 2026-12-26
+# IMSR ↔ incident-layer match — 2026-12-28
 
-- IMSR source: `tests/imsr/out/imsr-2026-12-26-extracted.json`
-- Layer source: `tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-26.json` (152 records)
+- IMSR source: `tests/imsr/out/imsr-2026-12-28-extracted.json`
+- Layer source: `tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-28.json` (159 records)
 - **Extracted IMSR rows are UNVERIFIED; this measures record MATCHING, not parser or value correctness.**
 
 ## Match summary
 - IMSR incidents compared: **0**
 - Match rate (exact+strong+weak): **0.0%**
 - EXACT **0** · STRONG **0** · WEAK **0** · AMBIGUOUS **0** · NO_MATCH **0**
-- Layer records with no IMSR match: **152** (expected — IMSR lists only large incidents)
+- Layer records with no IMSR match: **159** (expected — IMSR lists only large incidents)
 
 ## Per-incident result
 
