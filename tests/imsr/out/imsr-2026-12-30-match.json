@@ -1,0 +1,167 @@
+{
+  "matched_at": "2026-12-30T23:43:39.115712+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2026-12-30-extracted.json",
+  "imsr_date": "2026-12-30",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-30.json",
+  "layer_records": 224,
+  "extractor_unverified": true,
+  "summary": {
+    "imsr_incidents": 3,
+    "match_rate_pct": 100.0,
+    "exact": 3,
+    "strong": 0,
+    "weak": 0,
+    "ambiguous": 0,
+    "no_match": 0,
+    "layer_only_count": 221
+  },
+  "failure_reasons": {},
+  "results": [
+    {
+      "imsr_id": "OK-OMA/Spring Hollow",
+      "imsr_name": "Spring Hollow",
+      "imsr_unit": "OKOMA",
+      "imsr_state": "OK",
+      "imsr_year": "2026",
+      "final": "EXACT",
+      "reason": "best single candidate",
+      "score": 1.0,
+      "signals": {
+        "name_exact": true,
+        "name_jaccard": 1.0,
+        "name_fuzzy": true,
+        "unit_match": true,
+        "state_match": true,
+        "state_conflict": false,
+        "year_ok": true
+      },
+      "matched_layer": {
+        "ufi": "2026-OKOMA-003353",
+        "name": "SPRING HOLLOW",
+        "state": "OK",
+        "acres": 384,
+        "lat": 35.342056254077605,
+        "lng": -95.89125746376797
+      },
+      "other_candidates": []
+    },
+    {
+      "imsr_id": "TX-TXF/Cove",
+      "imsr_name": "Cove",
+      "imsr_unit": "TXTXF",
+      "imsr_state": "TX",
+      "imsr_year": "2026",
+      "final": "EXACT",
+      "reason": "best single candidate",
+      "score": 1.0,
+      "signals": {
+        "name_exact": true,
+        "name_jaccard": 1.0,
+        "name_fuzzy": true,
+        "unit_match": true,
+        "state_match": true,
+        "state_conflict": false,
+        "year_ok": true
+      },
+      "matched_layer": {
+        "ufi": "2026-TXTXF-000455",
+        "name": "Cove",
+        "state": "TX",
+        "acres": 253,
+        "lat": 31.20163853231349,
+        "lng": -94.20100676993599
+      },
+      "other_candidates": []
+    },
+    {
+      "imsr_id": "HI-HAWX/Kona",
+      "imsr_name": "Kona",
+      "imsr_unit": "HIHAWX",
+      "imsr_state": "HI",
+      "imsr_year": "2026",
+      "final": "EXACT",
+      "reason": "best single candidate",
+      "score": 1.0,
+      "signals": {
+        "name_exact": true,
+        "name_jaccard": 1.0,
+        "name_fuzzy": true,
+        "unit_match": true,
+        "state_match": true,
+        "state_conflict": false,
+        "year_ok": true
+      },
+      "matched_layer": {
+        "ufi": "2026-HIHAWX-26031889",
+        "name": "Kona Fire",
+        "state": "HI",
+        "acres": 450,
+        "lat": 19.711670180760834,
+        "lng": -156.00834778907492
+      },
+      "other_candidates": []
+    }
+  ],
+  "layer_only_sample": [
+    {
+      "ufi": "2026-MSMNF-000723",
+      "name": "Range 47",
+      "state": "MS",
+      "acres": 2378.77
+    },
+    {
+      "ufi": "2026-FLFLS-260601105",
+      "name": "BEE HAVEN (2) (24-06)",
+      "state": "FL",
+      "acres": 2060
+    },
+    {
+      "ufi": "2026-MTFHA-000179",
+      "name": "Bras",
+      "state": "MT",
+      "acres": 1688
+    },
+    {
+      "ufi": "2026-TXTXS-2610510",
+      "name": "Rx Newton 0510",
+      "state": "TX",
+      "acres": 939
+    },
+    {
+      "ufi": "2026-AZCRD-001093",
+      "name": "Marsh 2",
+      "state": "AZ",
+      "acres": 908
+    },
+    {
+      "ufi": "2026-IDSWS-001366",
+      "name": "RX UPPER SHIRTS",
+      "state": "ID",
+      "acres": 800
+    },
+    {
+      "ufi": "2026-CORGF-001975",
+      "name": "RX - Spruce Stewardship Sub 1",
+      "state": "CO",
+      "acres": 774
+    },
+    {
+      "ufi": "2026-CORGF-001976",
+      "name": "RX - Spruce 2",
+      "state": "CO",
+      "acres": 579
+    },
+    {
+      "ufi": "2026-MSMNF-000713",
+      "name": "Red Hill",
+      "state": "MS",
+      "acres": 519
+    },
+    {
+      "ufi": "2026-ORBUD-002762",
+      "name": "Frazier 98 RX",
+      "state": "OR",
+      "acres": 486
+    }
+  ]
+}
