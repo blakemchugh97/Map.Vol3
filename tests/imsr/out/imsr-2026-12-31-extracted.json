@@ -1,0 +1,71 @@
+{
+  "meta": {
+    "source_type": "IMSR_PDF",
+    "source_date": "2026-12-31",
+    "report_label": "IMSR \u2014 2026-12-31 (auto-extracted, UNVERIFIED)",
+    "parser_version": "imsr_extract.py 0.2.0",
+    "ingested_at": "2026-12-31T21:16:41.311478+00:00",
+    "is_fixture": false,
+    "notes": "Auto-extracted from the PDF text layer. UNVERIFIED machine output - a populated field is NOT a verified field. Diff against a hand-verified fixture before trusting anything.",
+    "verification": {
+      "verified_by": null,
+      "verified_at": null,
+      "verification_method": null,
+      "verification_notes": null
+    }
+  },
+  "gac_pl_daily": [
+    {
+      "gacc": "SACC",
+      "gacc_name": "Southern",
+      "preparedness_level": 1,
+      "date": "2026-12-31"
+    },
+    {
+      "gacc": "ONCC",
+      "gacc_name": "Northern California",
+      "preparedness_level": 1,
+      "date": "2026-12-31"
+    }
+  ],
+  "national_resource_totals_daily": {},
+  "incident_resources_daily": [
+    {
+      "incident_id": "OK-OMA/Spring Hollow",
+      "incident_name": "Spring Hollow",
+      "gacc": "SACC",
+      "state": "OK",
+      "date": "2026-12-31",
+      "size_acres": 384,
+      "percent_contained": 60,
+      "resources": {
+        "crews": 0,
+        "engines": 1,
+        "helicopters": 0,
+        "total_personnel": 12
+      },
+      "lat": null,
+      "lng": null
+    },
+    {
+      "incident_id": "HI-HAWX/Kona",
+      "incident_name": "Kona",
+      "gacc": "ONCC",
+      "state": "HI",
+      "date": "2026-12-31",
+      "size_acres": 450,
+      "percent_contained": 0,
+      "resources": {
+        "crews": 0,
+        "engines": 19,
+        "helicopters": 3,
+        "total_personnel": 189
+      },
+      "lat": null,
+      "lng": null
+    }
+  ],
+  "_extractor_warnings": [
+    "national_totals: 'Total' summary row not found"
+  ]
+}
