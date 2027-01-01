@@ -1,13 +1,13 @@
 {
   "meta": {
-    "source_date": "2026-12-30",
-    "generated_at": "2026-12-30T23:43:39.130868+00:00",
+    "source_date": "2027-01-01",
+    "generated_at": "2027-01-01T21:38:48.790047+00:00",
     "generator": "tools/imsr_build_live.py",
     "review_only": true,
     "note": "CURATED current-day IMSR data for the live app. EXACT-tier incidents only; weak/ambiguous/unmatched excluded. UNVERIFIED review data \u2014 not core app truth.",
     "counts": {
       "gac_pl": 2,
-      "exact_incidents": 3
+      "exact_incidents": 2
     }
   },
   "gac_pl": {
@@ -21,7 +21,7 @@
   "exact_incidents": {
     "2026-OKOMA-003353": {
       "tier": "EXACT",
-      "report_date": "2026-12-30",
+      "report_date": "2027-01-01",
       "imsr_id": "OK-OMA/Spring Hollow",
       "imsr_name": "Spring Hollow",
       "layer_name": "SPRING HOLLOW",
@@ -29,23 +29,11 @@
       "crews": 0,
       "engines": 1,
       "helicopters": 0,
-      "total_personnel": 12
-    },
-    "2026-TXTXF-000455": {
-      "tier": "EXACT",
-      "report_date": "2026-12-30",
-      "imsr_id": "TX-TXF/Cove",
-      "imsr_name": "Cove",
-      "layer_name": "Cove",
-      "state": "TX",
-      "crews": 0,
-      "engines": 0,
-      "helicopters": 0,
-      "total_personnel": 0
+      "total_personnel": 3
     },
     "2026-HIHAWX-26031889": {
       "tier": "EXACT",
-      "report_date": "2026-12-30",
+      "report_date": "2027-01-01",
       "imsr_id": "HI-HAWX/Kona",
       "imsr_name": "Kona",
       "layer_name": "Kona Fire",

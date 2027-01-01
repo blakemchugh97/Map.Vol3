@@ -1,10 +1,10 @@
 {
   "meta": {
     "source_type": "IMSR_PDF",
-    "source_date": "2026-12-30",
-    "report_label": "IMSR \u2014 2026-12-30 (auto-extracted, UNVERIFIED)",
+    "source_date": "2027-01-01",
+    "report_label": "IMSR \u2014 2027-01-01 (auto-extracted, UNVERIFIED)",
     "parser_version": "imsr_extract.py 0.2.0",
-    "ingested_at": "2026-12-30T23:43:38.894889+00:00",
+    "ingested_at": "2027-01-01T21:38:48.384834+00:00",
     "is_fixture": false,
     "notes": "Auto-extracted from the PDF text layer. UNVERIFIED machine output - a populated field is NOT a verified field. Diff against a hand-verified fixture before trusting anything.",
     "verification": {
@@ -19,13 +19,13 @@
       "gacc": "SACC",
       "gacc_name": "Southern",
       "preparedness_level": 1,
-      "date": "2026-12-30"
+      "date": "2027-01-01"
     },
     {
       "gacc": "ONCC",
       "gacc_name": "Northern California",
       "preparedness_level": 1,
-      "date": "2026-12-30"
+      "date": "2027-01-01"
     }
   ],
   "national_resource_totals_daily": {},
@@ -35,31 +35,14 @@
       "incident_name": "Spring Hollow",
       "gacc": "SACC",
       "state": "OK",
-      "date": "2026-12-30",
+      "date": "2027-01-01",
       "size_acres": 384,
-      "percent_contained": 60,
+      "percent_contained": 90,
       "resources": {
         "crews": 0,
         "engines": 1,
         "helicopters": 0,
-        "total_personnel": 12
-      },
-      "lat": null,
-      "lng": null
-    },
-    {
-      "incident_id": "TX-TXF/Cove",
-      "incident_name": "Cove",
-      "gacc": "SACC",
-      "state": "TX",
-      "date": "2026-12-30",
-      "size_acres": 253,
-      "percent_contained": 100,
-      "resources": {
-        "crews": 0,
-        "engines": 0,
-        "helicopters": 0,
-        "total_personnel": 0
+        "total_personnel": 3
       },
       "lat": null,
       "lng": null
@@ -69,7 +52,7 @@
       "incident_name": "Kona",
       "gacc": "ONCC",
       "state": "HI",
-      "date": "2026-12-30",
+      "date": "2027-01-01",
       "size_acres": 450,
       "percent_contained": 0,
       "resources": {

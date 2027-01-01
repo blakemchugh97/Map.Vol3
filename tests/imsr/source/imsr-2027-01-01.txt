@@ -1,6 +1,6 @@
 ===== PAGE 1 =====
 Incident Management Situation Report 
-Wednesday December 30, 2026 – 0730 MST 
+Friday January 1, 2027 – 0730 MST 
 National Preparedness Level 1 
  
  
@@ -16,107 +16,104 @@ Active Incident Resource Summary
 GACC PL Incidents Cumulative Acres Crews Engines Helicopters Total Personnel Change in Personnel 
 AICC 1 0 0 0 0 0 0 0 
 NWCC 1 0 0 0 0 0 0 0 
-ONCC 1 1 450 0 19 3 189 189 
+ONCC 1 1 450 0 19 3 189 0 
 OSCC 1 0 0 0 0 0 0 0 
 NRCC 1 0 0 0 0 0 0 0 
 GBCC 1 0 0 0 0 0 0 0 
 SWCC 1 0 0 0 0 0 0 0 
 RMCC 1 0 0 0 0 0 0 0 
 EACC 1 0 0 0 0 0 0 0 
-SACC 1 2 2,444 2 6 1 53 53 
-Total --- 3 2,894 2 25 4 242 242 
+SACC 1 2 2,444 0 6 1 44 -9 
+Total --- 3 2,894 0 25 4 233 -9 
  
 Fire Activity and Teams Assigned Totals 
-Initial attack activity:  Light (16 fires) 
-New large incidents: 3 
-Large fires contained: 1 
+Initial attack activity:  Light (11 fires) 
+New large incidents: 0 
+Large fires contained: 0 
 Uncontained large fires:  2 
 CIMTs committed: 0 
 NIMOs committed: 0 
 ===== PAGE 2 =====
 Southern Area (PL 1)   
 Fire Activity and Teams Assigned Totals 
-New fires: 12 
-New large incidents: 2 
+New fires: 6 
+New large incidents: 0 
 Uncontained large fires: 1 
  
-* Spring Hollow, Okmulgee Agency, BIA. Seven miles southeast of Henryetta, OK. Timber and dormant 
-brush. Minimal fire behavior with flanking, backing and creeping. Structures threatened. 
+Spring Hollow, Okmulgee Agency, BIA. Seven miles southeast of Henryetta, OK. Timber and dormant brush. 
+Minimal fire behavior with creeping and smoldering. Last report unless significant activity occurs. 
  
 Incident Name  Unit  Total Acres  Chge in Acres  %  Ctn  Est  Total PPL  Chge in PPL  Crw  Eng  Heli  Strc Lost  $$ CTD  Origin Own  
-* Spring Hollow OK-OMA 384 --- 60 Ctn 1/1 12 --- 0 1 0 0 6K BIA 
-* Cove TX-TXF 253 --- 100 Ctn --- 0 --- 0 0 0 0 3K FS 
-TXF – National Forests and Grasslands in Texas, USFS 
+Spring Hollow OK-OMA 384 0 90 Ctn 1/1 3 -9 0 1 0 0 6K BIA 
  
  
 Northern California Area (PL 1)   
 Fire Activity and Teams Assigned Totals 
 New fires: 0 
-New large incidents: 1 
+New large incidents: 0 
 Uncontained large fires: 1 
  
-* Kona, County of Hawai'i. Five miles north of Kailua-Kona, HI. Grass and chaparral. Active fire behavior with 
-running, creeping and short-range spotting. Numerous structures threatened. Evacuations and road closures in 
-effect. 
+Kona, County of Hawai'i. Five miles north of Kailua-Kona, HI. Grass and chaparral. No new information. Last 
+narrative report unless new information is received. 
  
 Incident Name  Unit  Total Acres  Chge in Acres  %  Ctn  Est  Total PPL  Chge in PPL  Crw  Eng  Heli  Strc Lost  $$ CTD  Origin Own  
-* Kona HI-HAWX 450 --- 0 Ctn UNK 189 --- 0 19 3 0 250K CNTY 
+Kona HI-HAWX 450 --- 0 Ctn UNK 189 --- 0 19 3 0 250K CNTY 
  
 ===== PAGE 3 =====
 Fires and Acres Yesterday (by Protection): 
 Geographic Area Fires/ Acres BIA BLM FWS NPS ST/OT USFS TOTAL 
 Alaska FIRES 0 0 0 0 0 0 0 
 Alaska ACRES 0 0 0 0 0 0 0 
-Northwest FIRES 0 0 0 0 1 0 1 
+Northwest FIRES 0 0 0 0 0 0 0 
 Northwest ACRES 0 0 0 0 0 0 0 
 Northern California FIRES 0 0 0 0 0 0 0 
 Northern California ACRES 0 0 0 0 0 0 0 
-Southern California FIRES 0 0 0 0 2 0 2 
+Southern California FIRES 0 0 0 0 1 0 1 
 Southern California ACRES 0 0 0 0 0 0 0 
-Northern Rockies FIRES 0 0 0 0 0 0 0 
+Northern Rockies FIRES 0 1 0 0 0 0 1 
 Northern Rockies ACRES 0 0 0 0 0 0 0 
-Great Basin FIRES 0 0 0 0 0 0 0 
-Great Basin ACRES 0 0 0 0 0 0 0 
-Southwest FIRES 0 0 0 0 0 0 0 
+Great Basin FIRES 0 0 0 0 1 0 1 
+Great Basin ACRES 0 0 0 0 1 0 1 
+Southwest FIRES 1 0 0 0 0 1 2 
 Southwest ACRES 0 0 0 0 0 0 0 
-Rocky Mountain FIRES 0 0 0 0 1 0 1 
+Rocky Mountain FIRES 0 0 0 0 0 0 0 
 Rocky Mountain ACRES 0 0 0 0 0 0 0 
 Eastern Area FIRES 0 0 0 0 0 0 0 
 Eastern Area ACRES 0 0 0 0 0 0 0 
-Southern Area FIRES 3 0 0 0 7 2 12 
-Southern Area ACRES 508 0 0 0 16 0 524 
-TOTAL FIRES:  3 0 0 0 11 2 16 
-TOTAL ACRES:  508 0 0 0 17 0 525 
+Southern Area FIRES 3 0 0 0 2 1 6 
+Southern Area ACRES 114 0 0 0 29 2 145 
+TOTAL FIRES:  4 1 0 0 4 2 11 
+TOTAL ACRES:  114 0 0 0 30 2 146 
  
 ===== PAGE 4 =====
 Fires and Acres Year-to-Date (by Protection): 
 Geographic Area Fires/ Acres BIA BLM FWS NPS ST/OT USFS TOTAL 
-Alaska FIRES 0 149 0 0 231 41 421 
+Alaska FIRES 0 149 0 0 232 41 422 
 Alaska ACRES 0 36,761 0 0 52,184 12 88,957 
-Northwest FIRES 284 316 27 53 2,020 909 3,609 
-Northwest ACRES 310,556 1,978,262 34,141 19,039 566,838 519,618 3,428,454 
-Northern California FIRES 62 18 2 35 2,676 442 3,235 
-Northern California ACRES 7,736 70,418 5 53 21,306 8,252 107,770 
-Southern California FIRES 10 88 5 46 3,674 414 4,237 
+Northwest FIRES 284 322 27 53 2,054 909 3,649 
+Northwest ACRES 310,296 1,725,643 34,141 19,263 566,119 519,616 3,175,078 
+Northern California FIRES 62 18 2 35 2,689 442 3,248 
+Northern California ACRES 7,736 70,418 5 53 24,256 8,252 110,721 
+Southern California FIRES 10 88 5 46 3,676 414 4,239 
 Southern California ACRES 2 9,455 4 25,604 147,166 54,356 236,587 
-Northern Rockies FIRES 633 100 9 26 1,625 594 2,987 
-Northern Rockies ACRES 23,035 9,050 637 112 72,468 115,660 220,961 
-Great Basin FIRES 45 1,191 3 45 1,082 544 2,910 
-Great Basin ACRES 1,872 1,233,832 2 784 283,384 423,207 1,943,081 
-Southwest FIRES 703 624 5 30 831 1,045 3,238 
-Southwest ACRES 3,645 7,326 7,131 806 84,753 113,639 217,300 
-Rocky Mountain FIRES 193 509 17 34 2,147 479 3,379 
-Rocky Mountain ACRES 1,685 35,996 3,964 1,411 1,331,206 211,479 1,585,742 
-Eastern Area FIRES 223 0 39 28 11,392 445 12,127 
-Eastern Area ACRES 1,086 0 1,010 75 88,788 87,395 178,354 
-Southern Area FIRES 1,226 2 144 193 41,013 962 43,540 
-Southern Area ACRES 89,521 72 60,937 84,150 1,300,360 91,919 1,626,958 
-TOTAL FIRES:  3,379 2,997 251 490 66,691 5,875 79,683 
-TOTAL ACRES:  439,137 3,381,172 107,831 132,034 3,948,452 1,625,537 9,634,162 
+Northern Rockies FIRES 634 101 9 26 1,631 594 2,995 
+Northern Rockies ACRES 23,035 9,050 637 112 72,471 115,662 220,967 
+Great Basin FIRES 45 1,208 3 45 1,071 547 2,919 
+Great Basin ACRES 1,872 1,230,071 2 784 268,635 423,448 1,924,813 
+Southwest FIRES 704 224 5 30 834 1,048 2,845 
+Southwest ACRES 3,645 7,326 7,131 806 89,565 113,639 222,112 
+Rocky Mountain FIRES 196 509 17 34 1,657 480 2,893 
+Rocky Mountain ACRES 14,333 35,860 3,964 1,411 1,333,839 211,479 1,600,886 
+Eastern Area FIRES 230 0 51 29 14,170 458 14,938 
+Eastern Area ACRES 1,092 0 2,165 75 119,991 87,409 210,733 
+Southern Area FIRES 1,229 2 144 193 41,169 963 43,700 
+Southern Area ACRES 89,634 72 60,937 84,150 1,302,771 91,913 1,629,477 
+TOTAL FIRES:  3,394 2,621 263 491 69,183 5,896 81,848 
+TOTAL ACRES:  451,645 3,124,656 108,986 132,258 3,976,999 1,625,786 9,420,329 
  
 Ten Year Average Quantity % of Ten Year Average 
-Fires (2016 – 2025 as of today) 61,578 129% 
-Acres (2016 – 2025 as of today) 7,042,808 137% 
+Fires (2016 – 2025 as of today) 63,430 129% 
+Acres (2016 – 2025 as of today) 7,077,793 133% 
  
  
 Cumulative acres shown in the Active Incident Resource Summary Table may not be reflected in the 

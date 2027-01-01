@@ -1,19 +1,19 @@
 {
-  "matched_at": "2026-12-30T23:43:39.115712+00:00",
-  "imsr_source": "tests/imsr/out/imsr-2026-12-30-extracted.json",
-  "imsr_date": "2026-12-30",
-  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2026-12-30.json",
-  "layer_records": 224,
+  "matched_at": "2027-01-01T21:38:48.769880+00:00",
+  "imsr_source": "tests/imsr/out/imsr-2027-01-01-extracted.json",
+  "imsr_date": "2027-01-01",
+  "layer_source": "tests/imsr/incident_layer/wfigs-usa-wildfires-snapshot-2027-01-01.json",
+  "layer_records": 311,
   "extractor_unverified": true,
   "summary": {
-    "imsr_incidents": 3,
+    "imsr_incidents": 2,
     "match_rate_pct": 100.0,
-    "exact": 3,
+    "exact": 2,
     "strong": 0,
     "weak": 0,
     "ambiguous": 0,
     "no_match": 0,
-    "layer_only_count": 221
+    "layer_only_count": 309
   },
   "failure_reasons": {},
   "results": [
@@ -22,7 +22,7 @@
       "imsr_name": "Spring Hollow",
       "imsr_unit": "OKOMA",
       "imsr_state": "OK",
-      "imsr_year": "2026",
+      "imsr_year": "2027",
       "final": "EXACT",
       "reason": "best single candidate",
       "score": 1.0,
@@ -46,39 +46,11 @@
       "other_candidates": []
     },
     {
-      "imsr_id": "TX-TXF/Cove",
-      "imsr_name": "Cove",
-      "imsr_unit": "TXTXF",
-      "imsr_state": "TX",
-      "imsr_year": "2026",
-      "final": "EXACT",
-      "reason": "best single candidate",
-      "score": 1.0,
-      "signals": {
-        "name_exact": true,
-        "name_jaccard": 1.0,
-        "name_fuzzy": true,
-        "unit_match": true,
-        "state_match": true,
-        "state_conflict": false,
-        "year_ok": true
-      },
-      "matched_layer": {
-        "ufi": "2026-TXTXF-000455",
-        "name": "Cove",
-        "state": "TX",
-        "acres": 253,
-        "lat": 31.20163853231349,
-        "lng": -94.20100676993599
-      },
-      "other_candidates": []
-    },
-    {
       "imsr_id": "HI-HAWX/Kona",
       "imsr_name": "Kona",
       "imsr_unit": "HIHAWX",
       "imsr_state": "HI",
-      "imsr_year": "2026",
+      "imsr_year": "2027",
       "final": "EXACT",
       "reason": "best single candidate",
       "score": 1.0,
@@ -122,6 +94,12 @@
       "acres": 1688
     },
     {
+      "ufi": "2026-ORMAF-026208",
+      "name": "SUMMIT RX",
+      "state": "OR",
+      "acres": 1386.5
+    },
+    {
       "ufi": "2026-TXTXS-2610510",
       "name": "Rx Newton 0510",
       "state": "TX",
@@ -146,22 +124,16 @@
       "acres": 774
     },
     {
-      "ufi": "2026-CORGF-001976",
-      "name": "RX - Spruce 2",
+      "ufi": "2026-COGMF-000315",
+      "name": "Bald Piles Rx",
       "state": "CO",
-      "acres": 579
+      "acres": 700
     },
     {
-      "ufi": "2026-MSMNF-000713",
-      "name": "Red Hill",
-      "state": "MS",
-      "acres": 519
-    },
-    {
-      "ufi": "2026-ORBUD-002762",
-      "name": "Frazier 98 RX",
-      "state": "OR",
-      "acres": 486
+      "ufi": "2026-CORGF-001966",
+      "name": "RX - Race Piles",
+      "state": "CO",
+      "acres": 687
     }
   ]
 }

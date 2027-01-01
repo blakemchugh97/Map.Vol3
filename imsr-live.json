@@ -1,7 +1,7 @@
 {
   "meta": {
-    "source_date": "2026-12-31",
-    "generated_at": "2026-12-31T21:16:41.604186+00:00",
+    "source_date": "2027-01-01",
+    "generated_at": "2027-01-01T21:38:48.790047+00:00",
     "generator": "tools/imsr_build_live.py",
     "review_only": true,
     "note": "CURATED current-day IMSR data for the live app. EXACT-tier incidents only; weak/ambiguous/unmatched excluded. UNVERIFIED review data \u2014 not core app truth.",
@@ -21,7 +21,7 @@
   "exact_incidents": {
     "2026-OKOMA-003353": {
       "tier": "EXACT",
-      "report_date": "2026-12-31",
+      "report_date": "2027-01-01",
       "imsr_id": "OK-OMA/Spring Hollow",
       "imsr_name": "Spring Hollow",
       "layer_name": "SPRING HOLLOW",
@@ -29,11 +29,11 @@
       "crews": 0,
       "engines": 1,
       "helicopters": 0,
-      "total_personnel": 12
+      "total_personnel": 3
     },
     "2026-HIHAWX-26031889": {
       "tier": "EXACT",
-      "report_date": "2026-12-31",
+      "report_date": "2027-01-01",
       "imsr_id": "HI-HAWX/Kona",
       "imsr_name": "Kona",
       "layer_name": "Kona Fire",
