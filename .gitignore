@@ -12,3 +12,20 @@
 
 # Internal working files (brief + duplicate source data) — kept locally, not published
 MapAnalysisfiles/
+
+# Python (tools/)
+__pycache__/
+*.py[cod]
+.venv*/
+venv/
+
+# Node / test tooling, if ever added
+node_modules/
+
+# Logs and scratch
+*.log
+scratchpad/
+
+# Local backup copies (use git tags for milestones instead)
+*_BACKUP_*/
+*backup-COPY*/

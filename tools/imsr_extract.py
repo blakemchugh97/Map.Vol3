@@ -29,7 +29,21 @@ import os
 import re
 import sys
 
-PARSER_VERSION = "imsr_extract.py 0.2.0"
+PARSER_VERSION = "imsr_extract.py 0.3.0"
+# v0.3.0 (2026-09 debug pass): NICC added a "PL" column to the page-1 Active Incident
+# Resource Summary in mid-June 2026. The national row became "Total --- 96 1,999,381 ...",
+# which the v0.2.0 'Total' pattern could not match — so every daily build since then
+# shipped EMPTY national totals (and with them the national PL): imsr-live.json carried
+# {"date": null, "national_preparedness_level": null}, and the app's experimental
+# "Sit-rep" thinning mode silently fell back to the PL preset for three months.
+#   1. 'Total' row: tolerate the optional "---" placeholder in the new PL column.
+#   2. The new PL column lists ALL ten GACCs, while the narrative "<Area> Area (PL n)"
+#      headers only exist for areas with activity to report (7 of 10 on 2026-09-20), so
+#      quiet regions got no PL on the map. Summary-table PLs now FILL those gaps; a
+#      narrative header, when present, still wins, and a disagreement is reported as a
+#      warning rather than resolved silently.
+# Old-format reports (no PL column) parse exactly as before — the four verified
+# fixtures stay byte-identical apart from this version string.
 # v0.2.0 (drift-hardening, motivated by the 2024-07-29 / 2024-09-30 / 2025-08-27
 # test reports; see tests/imsr/out/imsr-cross-date-summary.md):
 #   1. National 'Total' row: allow commas in the crews/engines/helicopters
@@ -139,8 +153,9 @@ def parse_national_totals(text, date):
     # v0.2.0: every numeric column allows commas. Peak-season reports push the
     # crews/engines/helicopters columns into the thousands (e.g. engines "1,625"
     # on 2024-07-29), which the comma-free v0.1.0 pattern silently failed to match.
+    # v0.3.0: optional "---" placeholder = the PL column added to the table in June 2026.
     m = re.search(
-        r"^Total\s+([\d,]+)\s+([\d,]+)\s+([\d,]+)\s+([\d,]+)\s+([\d,]+)\s+([\d,]+)\s+(-?[\d,]+)\s*$",
+        r"^Total\s+(?:-{2,}\s+)?([\d,]+)\s+([\d,]+)\s+([\d,]+)\s+([\d,]+)\s+([\d,]+)\s+([\d,]+)\s+(-?[\d,]+)\s*$",
         text, re.MULTILINE)
     if not m:
         return None, ["national_totals: 'Total' summary row not found"]
@@ -155,6 +170,24 @@ def parse_national_totals(text, date):
         },
     }
     return obj, []
+
+
+# v0.3.0: page-1 summary rows in the NEW table layout — GACC, PL, then 7 numeric columns
+# (Incidents, Cumulative Acres, Crews, Engines, Helicopters, Total Personnel, Change).
+# The old layout has no PL column (GACC + 7 numerics) and deliberately does NOT match.
+GACC_CODES = set(AREA_TO_GACC.values())
+SUMMARY_ROW_RE = re.compile(
+    r"^(?P<gacc>[A-Z]{4})\s+(?P<pl>[1-5])\s+[\d,]+\s+[\d,]+\s+[\d,]+\s+[\d,]+\s+[\d,]+\s+[\d,]+\s+-?[\d,]+\s*$",
+    re.MULTILINE)
+
+
+def parse_summary_table_pl(text):
+    """{GACC: PL} from the page-1 summary table's PL column (new layout only; {} otherwise)."""
+    out = {}
+    for m in SUMMARY_ROW_RE.finditer(text):
+        if m.group("gacc") in GACC_CODES and m.group("gacc") not in out:
+            out[m.group("gacc")] = int(m.group("pl"))
+    return out
 
 
 def parse_lines(text, date):
@@ -248,6 +281,18 @@ def extract(text):
     warnings += w1
     gac_pl, incidents, w2 = parse_lines(text, date)
     warnings += w2
+
+    # v0.3.0: fill GACCs that have no narrative section from the summary table's PL column.
+    gacc_to_area = {v: k for k, v in AREA_TO_GACC.items()}
+    header_pl = {r["gacc"]: r["preparedness_level"] for r in gac_pl}
+    for gacc, pl in parse_summary_table_pl(text).items():
+        if gacc not in header_pl:
+            gac_pl.append({"gacc": gacc, "gacc_name": gacc_to_area.get(gacc, gacc),
+                           "preparedness_level": pl, "date": date,
+                           "source": "summary_table"})
+        elif header_pl[gacc] != pl:
+            warnings.append(f"gac_pl: {gacc} header says PL {header_pl[gacc]} but "
+                            f"summary table says PL {pl} (kept header)")
 
     envelope = {
         "meta": {
